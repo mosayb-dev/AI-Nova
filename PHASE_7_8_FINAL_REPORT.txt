@@ -1,0 +1,27 @@
+﻿[OK] FILE backend\app\main.py 
+[OK] FILE backend\app\models.py 
+[OK] FILE backend\app\database.py 
+[OK] FILE backend\app\services\ai_engine.py 
+[OK] FILE backend\app\routers\admin.py 
+[OK] FILE backend\app\routers\marketplace.py 
+[OK] FILE backend\app\routers\platform_controls.py 
+[OK] FILE frontend\js\app.js 
+[OK] FILE admin\js\admin.js 
+[OK] FILE telegram_bot\app\main.py 
+[OK] FILE telegram_bot\app\api_client.py 
+[PASS] Python compilation (27 files) 
+[FAIL] Backend pytest Exit=1
+[CHECKED] Database integrity 
+[PASS] Backend health endpoint {"status":"ok","service":"ainova-api","version":"2.0.0"}
+[PASS] JS syntax app.js 
+[PASS] JS syntax admin.js 
+[INFO] Main module route declarations 0
+[INFO] Feature scan: wallet Matches=0
+[INFO] Feature scan: wallet_transactions Matches=0
+[INFO] Feature scan: seller_settlements Matches=0
+[INFO] Feature scan: admin_audit Matches=0
+[INFO] Feature scan: orders Matches=0
+[INFO] Feature scan: daily_limit Matches=30
+[INFO] Feature scan: monthly_limit Matches=0
+[INFO] Feature scan: X-Bot-Secret Matches=1
+[INFO] Feature scan: current_user Matches=26

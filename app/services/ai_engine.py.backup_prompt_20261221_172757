@@ -1,0 +1,336 @@
+import os
+import logging
+from dataclasses import dataclass
+
+import httpx
+
+logger = logging.getLogger("ainova.ai")
+
+TIMEOUT = httpx.Timeout(45.0, connect=12.0)
+RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
+class AIEngineError(Exception):
+    pass
+
+@dataclass
+class ProviderResult:
+    answer: str
+    provider: str
+    model: str
+    input_units: int = 0
+    output_units: int = 0
+
+class ProviderFailure(Exception):
+    def __init__(self, provider, status=None, retryable=False):
+        self.provider = provider
+        self.status = status
+        self.retryable = retryable
+        super().__init__(f"{provider} request failed")
+
+def _settings(db=None):
+    from sqlalchemy import select
+    from app.models import ProviderSetting
+    saved = {}
+    if db is not None:
+        saved = {row.provider: row for row in db.scalars(select(ProviderSetting)).all()}
+    return [
+        {
+            "name": "gemini",
+            "enabled": bool(saved.get("gemini") and saved["gemini"].enabled),
+            "key": os.getenv("GEMINI_API_KEY", "").strip(),
+            "model": (saved.get("gemini").model if saved.get("gemini") and saved["gemini"].model else os.getenv("GEMINI_MODEL", "gemini-2.5-flash")).strip(),
+        },
+        {
+            "name": "groq",
+            "enabled": bool(saved.get("groq") and saved["groq"].enabled),
+            "key": os.getenv("GROQ_API_KEY", "").strip(),
+            "model": (saved.get("groq").model if saved.get("groq") and saved["groq"].model else os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")).strip(),
+        },
+        {
+            "name": "cloudflare",
+            "enabled": bool(saved.get("cloudflare") and saved["cloudflare"].enabled),
+            "key": os.getenv("CLOUDFLARE_API_TOKEN", "").strip(),
+            "account": os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip(),
+            "model": (saved.get("cloudflare").model if saved.get("cloudflare") and saved["cloudflare"].model else os.getenv(
+                "CLOUDFLARE_MODEL", "@cf/qwen/qwen3.8-27b"
+            )).strip(),
+        },
+    ]
+
+
+def _credentials_ready(item):
+    if item["name"] == "cloudflare":
+        return bool(item["key"] and item["account"] and item["model"])
+    return bool(item["key"] and item["model"])
+
+
+def configured_providers(db=None):
+    return [item["name"] for item in _settings(db)
+            if item["enabled"] and _credentials_ready(item)]
+
+
+def provider_catalog(db=None):
+    settings = {item["name"]: item for item in _settings(db)}
+    labels = {"gemini": "Google Gemini", "groq": "Groq", "cloudflare": "Cloudflare Workers AI"}
+    return [{"provider": name, "label": labels[name], "enabled": bool(settings[name]["enabled"]),
+             "configured": _credentials_ready(settings[name]),
+             "ready": bool(settings[name]["enabled"] and _credentials_ready(settings[name])),
+             "model": settings[name]["model"], "priority": index + 1}
+            for index, name in enumerate(("gemini", "groq", "cloudflare"))]
+
+
+def _text_from_openai(data):
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+
+    message = choices[0].get("message") or {}
+    content = message.get("content", "")
+
+    if isinstance(content, str):
+        return content.strip()
+
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "\n".join(parts).strip()
+
+    return ""
+
+async def _post(client, provider, url, headers, payload):
+    try:
+        response = await client.post(
+            url,
+            headers=headers,
+            json=payload,
+        )
+    except (httpx.TimeoutException, httpx.NetworkError) as exc:
+        raise ProviderFailure(
+            provider,
+            retryable=True,
+        ) from exc
+
+    if response.status_code >= 400:
+        status = response.status_code
+        raise ProviderFailure(
+            provider,
+            status=status,
+            retryable=status in RETRYABLE_STATUS,
+        )
+
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise ProviderFailure(
+            provider,
+            retryable=False,
+        ) from exc
+
+async def _gemini(client, item, message):
+    model = item["model"]
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{model}:generateContent"
+    )
+
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": message}],
+            }
+        ],
+        "systemInstruction": {
+            "parts": [{
+                "text": (
+                    "You are AI Nova, a helpful and accurate AI assistant. "
+                    "Respond in the user's language. Be clear and useful."
+                )
+            }]
+        },
+        "generationConfig": {
+            "temperature": 0.7,
+            "maxOutputTokens": int(
+                os.getenv("AI_MAX_OUTPUT_TOKENS", "2048")
+            ),
+        },
+    }
+
+    data = await _post(
+        client,
+        "gemini",
+        url,
+        {
+            "x-goog-api-key": item["key"],
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise ProviderFailure("gemini", retryable=False)
+
+    content = candidates[0].get("content") or {}
+    parts = content.get("parts") or []
+    answer = "\n".join(
+        str(part["text"])
+        for part in parts
+        if isinstance(part, dict) and part.get("text")
+    ).strip()
+
+    if not answer:
+        raise ProviderFailure("gemini", retryable=False)
+
+    usage = data.get("usageMetadata") or {}
+
+    return ProviderResult(
+        answer=answer,
+        provider="gemini",
+        model=model,
+        input_units=int(usage.get("promptTokenCount", 0) or 0),
+        output_units=int(usage.get("candidatesTokenCount", 0) or 0),
+    )
+
+async def _openai_compatible(
+    client,
+    provider,
+    url,
+    key,
+    model,
+    message,
+):
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are AI Nova, a helpful and accurate AI assistant. "
+                    "Respond in the user's language. Be clear and useful."
+                ),
+            },
+            {"role": "user", "content": message},
+        ],
+        "temperature": 0.7,
+        "max_tokens": int(
+            os.getenv("AI_MAX_OUTPUT_TOKENS", "2048")
+        ),
+        "stream": False,
+    }
+
+    data = await _post(
+        client,
+        provider,
+        url,
+        {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+    answer = _text_from_openai(data)
+    if not answer:
+        raise ProviderFailure(provider, retryable=False)
+
+    usage = data.get("usage") or {}
+
+    return ProviderResult(
+        answer=answer,
+        provider=provider,
+        model=model,
+        input_units=int(usage.get("prompt_tokens", 0) or 0),
+        output_units=int(usage.get("completion_tokens", 0) or 0),
+    )
+
+async def _groq(client, item, message):
+    return await _openai_compatible(
+        client=client,
+        provider="groq",
+        url="https://api.groq.com/openai/v1/chat/completions",
+        key=item["key"],
+        model=item["model"],
+        message=message,
+    )
+
+async def _cloudflare(client, item, message):
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{item['account']}/ai/v1/chat/completions"
+    )
+
+    return await _openai_compatible(
+        client=client,
+        provider="cloudflare",
+        url=url,
+        key=item["key"],
+        model=item["model"],
+        message=message,
+    )
+
+async def generate_answer(message: str, db=None) -> ProviderResult:
+    message = (message or "").strip()
+    if not message:
+        raise AIEngineError("پیام خالی است.")
+
+    settings = _settings(db)
+    available = configured_providers(db)
+
+    if not available:
+        raise AIEngineError(
+            "هیچ سرویس هوش مصنوعی با تنظیمات کامل فعال نیست."
+        )
+
+    async with httpx.AsyncClient(
+        timeout=TIMEOUT,
+        follow_redirects=False,
+    ) as client:
+
+        for item in settings:
+            provider = item["name"]
+
+            if provider not in available:
+                continue
+
+            try:
+                if provider == "gemini":
+                    result = await _gemini(client, item, message)
+                elif provider == "groq":
+                    result = await _groq(client, item, message)
+                else:
+                    result = await _cloudflare(client, item, message)
+
+                logger.info(
+                    "AI provider succeeded: %s model=%s",
+                    result.provider,
+                    result.model,
+                )
+                return result
+
+            except ProviderFailure as exc:
+                logger.warning(
+                    "AI provider failed: %s status=%s retryable=%s",
+                    provider,
+                    exc.status,
+                    exc.retryable,
+                )
+
+                # A provider-specific failure must not block the next explicitly enabled provider.
+                continue
+
+            except Exception as exc:
+                logger.error(
+                    "Unexpected AI provider error: %s type=%s",
+                    provider,
+                    type(exc).__name__,
+                )
+                raise AIEngineError(
+                    "خطای غیرمنتظره در موتور هوش مصنوعی."
+                ) from exc
+
+    raise AIEngineError(
+        "تمام سرویس‌های هوش مصنوعی موقتاً در دسترس نیستند."
+    )

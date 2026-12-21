@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="140" viewBox="0 0 520 140">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#20e6dc"/>
+      <stop offset="100%" stop-color="#168cff"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(70 70)" fill="none" stroke="url(#g)" stroke-width="5">
+    <ellipse rx="53" ry="21"/>
+    <ellipse rx="53" ry="21" transform="rotate(60)"/>
+    <ellipse rx="53" ry="21" transform="rotate(120)"/>
+    <circle r="9" fill="#25dfdf" stroke="none"/>
+  </g>
+  <text x="145" y="83" font-family="Arial, sans-serif" font-size="55" font-weight="700" fill="#f4f8ff">AI <tspan fill="#20dce0">Nova</tspan></text>
+  <text x="148" y="111" font-family="Arial, sans-serif" font-size="15" letter-spacing="3" fill="#91a8c4">BEYOND IMAGINATION</text>
+</svg>

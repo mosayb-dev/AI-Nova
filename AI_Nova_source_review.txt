@@ -1,0 +1,2414 @@
+AI NOVA - SOURCE REVIEW
+Generated: 2026-12-21 18:54:23
+Secrets and .env files are excluded.
+
+
+========== backend\app\models.py ==========
+from datetime import datetime, timezone
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telegram_id: Mapped[int | None] = mapped_column(Integer, unique=True, index=True, nullable=True)
+    username: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str | None] = mapped_column(String(320), unique=True, index=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    role: Mapped[str] = mapped_column(String(30), default="user", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    tickets: Mapped[list["Ticket"]] = relationship(back_populates="user")
+    sessions: Mapped[list["ChatSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class Plan(Base):
+    __tablename__ = "plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    price_toman: Mapped[int] = mapped_column(Integer, default=0)
+    daily_message_limit: Mapped[int] = mapped_column(Integer, default=50)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    message: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="open", index=True)
+    admin_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    user: Mapped["User"] = relationship(back_populates="tickets")
+
+
+class UsageRecord(Base):
+    __tablename__ = "usage_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(50), default="unknown", index=True)
+    model: Mapped[str] = mapped_column(String(100), default="unknown")
+    modality: Mapped[str] = mapped_column(String(30), default="text")
+    input_units: Mapped[int] = mapped_column(Integer, default=0)
+    output_units: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class Subscription(Base):
+    __tablename__ = "subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plans.id"))
+    status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ProviderSetting(Base):
+    __tablename__ = "provider_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    model: Mapped[str] = mapped_column(String(160), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(180), default="Ú¯ÙØªâ€ŒÙˆÚ¯ÙˆÛŒ Ø¬Ø¯ÛŒØ¯")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, index=True)
+    user: Mapped["User"] = relationship(back_populates="sessions")
+    messages: Mapped[list["ChatMessage"]] = relationship(back_populates="session", cascade="all, delete-orphan", order_by="ChatMessage.id")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("chat_sessions.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    session: Mapped["ChatSession"] = relationship(back_populates="messages")
+
+
+========== backend\app\schemas.py ==========
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class RegisterInput(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=128)
+    full_name: str = Field(min_length=2, max_length=200)
+
+
+class LoginInput(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class UserOutput(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str | None
+    full_name: str
+    status: str
+    role: str = "user"
+
+
+class BotEnsureInput(BaseModel):
+    telegram_id: int = Field(gt=0)
+    username: str | None = Field(default=None, max_length=100)
+    full_name: str = Field(default="", max_length=200)
+
+
+class BotTicketInput(BaseModel):
+    telegram_id: int = Field(gt=0)
+    message: str = Field(min_length=5, max_length=4000)
+
+
+class BotChatInput(BaseModel):
+    telegram_id: int = Field(gt=0)
+    message: str = Field(min_length=1, max_length=12000)
+
+========== backend\app\config.py ==========
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+PROJECT_DIR = BASE_DIR.parent
+load_dotenv(PROJECT_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", override=True)
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'data' / 'ainova.db').as_posix()}")
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+BOT_API_SECRET = os.getenv("BOT_API_SECRET", "")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip().lower()
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_MINUTES = int(os.getenv("ACCESS_TOKEN_MINUTES", "1440"))
+CORS_ORIGINS = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000,http://127.0.0.1:5500,http://localhost:5500").split(",") if x.strip()]
+
+
+========== backend\app\database.py ==========
+from datetime import datetime
+from pathlib import Path
+import sqlite3
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+from app.config import DATABASE_URL, BASE_DIR, PROJECT_DIR
+from app.models import Base
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+def _sqlite_path():
+    if not DATABASE_URL.startswith("sqlite:///"):
+        return None
+    raw = DATABASE_URL[len("sqlite:///"):]
+    return Path(raw).resolve()
+
+
+def _backup_before_migration(path: Path):
+    if not path.exists() or path.stat().st_size == 0:
+        return
+    try:
+        source = sqlite3.connect(str(path))
+        tables = {row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        needs_backup = False
+        if "users" in tables:
+            cols = {row[1] for row in source.execute("PRAGMA table_info(users)")}
+            needs_backup = "role" not in cols
+        if "tickets" in tables:
+            cols = {row[1] for row in source.execute("PRAGMA table_info(tickets)")}
+            needs_backup = needs_backup or "admin_reply" not in cols
+        if needs_backup:
+            folder = PROJECT_DIR / "backups" / "automatic"
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            target = folder / f"ainova_before_migration_{stamp}.db"
+            backup = sqlite3.connect(str(target))
+            source.backup(backup)
+            backup.close()
+        source.close()
+    except sqlite3.Error as exc:
+        raise RuntimeError("Could not create a safety backup before database migration") from exc
+
+
+def init_database():
+    path = _sqlite_path()
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _backup_before_migration(path)
+    Base.metadata.create_all(bind=engine)
+    if DATABASE_URL.startswith("sqlite"):
+        inspector = inspect(engine)
+        with engine.begin() as conn:
+            if "users" in inspector.get_table_names():
+                cols = {c["name"] for c in inspector.get_columns("users")}
+                if "role" not in cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(30) NOT NULL DEFAULT 'user'"))
+            if "tickets" in inspector.get_table_names():
+                cols = {c["name"] for c in inspector.get_columns("tickets")}
+                if "admin_reply" not in cols:
+                    conn.execute(text("ALTER TABLE tickets ADD COLUMN admin_reply TEXT"))
+                if "updated_at" not in cols:
+                    conn.execute(text("ALTER TABLE tickets ADD COLUMN updated_at DATETIME"))
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+========== backend\app\main.py ==========
+from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
+from app.config import CORS_ORIGINS, ADMIN_EMAIL, ADMIN_PASSWORD
+from app.database import init_database, SessionLocal
+from app.models import Plan, ProviderSetting, User
+from app.security import hash_password
+from app.routers import auth, bot, admin, chat
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_database()
+    with SessionLocal() as db:
+        free_plan = db.scalar(select(Plan).where(Plan.code == "free"))
+        if free_plan is None:
+            db.add(Plan(code="free", name="Ø±Ø§ÛŒÚ¯Ø§Ù†", description="ÛµÛ° Ù¾ÛŒØ§Ù… Ø±ÙˆØ²Ø§Ù†Ù‡", price_toman=0, daily_message_limit=50, is_active=True))
+        defaults = {
+            "gemini": "gemini-2.5-flash",
+            "groq": "openai/gpt-oss-120b",
+            "cloudflare": "@cf/qwen/qwen3.8-27b",
+        }
+        for provider, model in defaults.items():
+            if db.scalar(select(ProviderSetting).where(ProviderSetting.provider == provider)) is None:
+                db.add(ProviderSetting(provider=provider, enabled=False, model=model))
+        if ADMIN_EMAIL and ADMIN_PASSWORD:
+            if len(ADMIN_PASSWORD) < 12:
+                raise RuntimeError("ADMIN_PASSWORD must contain at least 12 characters")
+            admin_user = db.scalar(select(User).where(User.email == ADMIN_EMAIL))
+            if admin_user is None:
+                admin_user = User(email=ADMIN_EMAIL, full_name="AI Nova Administrator", password_hash=hash_password(ADMIN_PASSWORD), role="admin", status="active")
+                db.add(admin_user)
+            else:
+                admin_user.role = "admin"
+                admin_user.status = "active"
+                admin_user.password_hash = hash_password(ADMIN_PASSWORD)
+        db.commit()
+    yield
+
+
+app = FastAPI(title="AI Nova API", description="AI Nova platform API", version="2.0.0", lifespan=lifespan)
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if request.url.path.startswith("/api/admin"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True,
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                   allow_headers=["Authorization", "Content-Type", "X-Bot-Secret"])
+app.include_router(auth.router)
+app.include_router(bot.router)
+app.include_router(admin.router)
+app.include_router(chat.router)
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "ainova-api", "version": "2.0.0"}
+
+@app.get("/api/health/database")
+def database_health():
+    from sqlalchemy import text
+    from app.database import engine
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    return {"status": "ok", "database": "connected"}
+
+ROOT = Path(__file__).resolve().parents[2]
+ADMIN_DIR = ROOT / "admin"
+FRONTEND_DIR = ROOT / "frontend"
+if ADMIN_DIR.exists():
+    app.mount("/admin", StaticFiles(directory=ADMIN_DIR, html=True), name="admin")
+if FRONTEND_DIR.exists():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+
+
+========== backend\app\routers\admin.py ==========
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select, func, desc
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription, ProviderSetting
+from app.routers.auth import current_user
+from app.services.ai_engine import provider_catalog
+
+router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+def admin_user(user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return user
+
+
+class UserStatusInput(BaseModel):
+    status: str = Field(pattern="^(active|suspended)$")
+
+class PlanInput(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    price_toman: int = Field(ge=0, le=2_000_000_000)
+    daily_message_limit: int = Field(ge=0, le=1_000_000)
+    is_active: bool = True
+
+class ProviderInput(BaseModel):
+    enabled: bool
+    model: str = Field(default="", max_length=160)
+
+class TicketInput(BaseModel):
+    status: str = Field(pattern="^(open|in_progress|closed)$")
+    admin_reply: str = Field(default="", max_length=5000)
+
+
+@router.get("/overview")
+def overview(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    total_users = db.scalar(select(func.count(User.id))) or 0
+    active_users = db.scalar(select(func.count(User.id)).where(User.status == "active")) or 0
+    today_users = db.scalar(select(func.count(User.id)).where(User.created_at >= today)) or 0
+    today_requests = db.scalar(select(func.count(UsageRecord.id)).where(UsageRecord.created_at >= today)) or 0
+    total_requests = db.scalar(select(func.count(UsageRecord.id))) or 0
+    open_tickets = db.scalar(select(func.count(Ticket.id)).where(Ticket.status != "closed")) or 0
+    providers = provider_catalog(db)
+    usage = db.execute(select(UsageRecord.provider, func.count(UsageRecord.id)).group_by(UsageRecord.provider)).all()
+    return {"users": total_users, "active_users": active_users, "new_users_today": today_users,
+            "requests_today": today_requests, "requests_total": total_requests,
+            "open_tickets": open_tickets, "providers": providers,
+            "usage_by_provider": [{"provider": p, "count": n} for p, n in usage]}
+
+
+@router.get("/users")
+def users(_: User = Depends(admin_user), db: Session = Depends(get_db), q: str = "", page: int = Query(1, ge=1), limit: int = Query(25, ge=1, le=100)):
+    stmt = select(User).order_by(desc(User.created_at))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where((User.email.ilike(term)) | (User.full_name.ilike(term)) | (User.username.ilike(term)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.offset((page - 1) * limit).limit(limit)).all()
+    return {"total": total, "page": page, "items": [{"id": u.id, "name": u.full_name, "email": u.email,
+            "username": u.username, "telegram_id": u.telegram_id, "status": u.status, "role": u.role,
+            "created_at": u.created_at.isoformat() if u.created_at else None} for u in rows]}
+
+
+@router.patch("/users/{user_id}/status")
+def set_user_status(user_id: int, data: UserStatusInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    if user.role == "admin":
+        raise HTTPException(400, "Admin accounts cannot be suspended here")
+    user.status = data.status
+    db.commit()
+    return {"ok": True, "user_id": user.id, "status": user.status}
+
+
+@router.get("/plans")
+def plans(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Plan).order_by(Plan.price_toman)).all()
+    return {"items": [{"id": p.id, "code": p.code, "name": p.name, "description": p.description,
+        "price_toman": p.price_toman, "daily_message_limit": p.daily_message_limit, "is_active": p.is_active} for p in rows]}
+
+
+@router.patch("/plans/{plan_id}")
+def update_plan(plan_id: int, data: PlanInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    plan = db.get(Plan, plan_id)
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    for key, value in data.model_dump().items():
+        setattr(plan, key, value)
+    db.commit()
+    return {"ok": True, "id": plan.id}
+
+
+@router.get("/providers")
+def providers(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    return {"items": provider_catalog(db)}
+
+
+@router.put("/providers/{provider}")
+def update_provider(provider: str, data: ProviderInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    if provider not in {"gemini", "groq", "cloudflare"}:
+        raise HTTPException(404, "Unknown provider")
+    row = db.scalar(select(ProviderSetting).where(ProviderSetting.provider == provider))
+    if row is None:
+        row = ProviderSetting(provider=provider, enabled=False, model="")
+        db.add(row)
+    row.enabled = data.enabled
+    row.model = data.model.strip()
+    row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "provider": provider, "enabled": row.enabled}
+
+
+@router.get("/usage")
+def usage(_: User = Depends(admin_user), db: Session = Depends(get_db), days: int = Query(7, ge=1, le=90)):
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = db.execute(select(UsageRecord, User).join(User, User.id == UsageRecord.user_id)
+        .where(UsageRecord.created_at >= since).order_by(desc(UsageRecord.created_at)).limit(500)).all()
+    return {"items": [{"id": r.id, "user": u.full_name or u.email or f"User #{u.id}", "provider": r.provider,
+        "model": r.model, "input_units": r.input_units, "output_units": r.output_units,
+        "created_at": r.created_at.isoformat() if r.created_at else None} for r, u in rows]}
+
+
+@router.get("/tickets")
+def tickets(_: User = Depends(admin_user), db: Session = Depends(get_db), status: str = ""):
+    stmt = select(Ticket, User).join(User, User.id == Ticket.user_id).order_by(desc(Ticket.created_at))
+    if status in {"open", "in_progress", "closed"}:
+        stmt = stmt.where(Ticket.status == status)
+    rows = db.execute(stmt.limit(300)).all()
+    return {"items": [{"id": t.id, "user": u.full_name or u.email or f"User #{u.id}", "message": t.message,
+        "status": t.status, "admin_reply": t.admin_reply or "", "created_at": t.created_at.isoformat() if t.created_at else None} for t, u in rows]}
+
+
+@router.patch("/tickets/{ticket_id}")
+def update_ticket(ticket_id: int, data: TicketInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, "Ticket not found")
+    ticket.status = data.status
+    ticket.admin_reply = data.admin_reply.strip() or None
+    ticket.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "id": ticket.id}
+
+
+========== backend\app\routers\bot.py ==========
+import secrets
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+
+from app.config import BOT_API_SECRET
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription
+from app.schemas import BotEnsureInput, BotTicketInput, BotChatInput
+from app.services.ai_engine import generate_answer, AIEngineError
+
+router = APIRouter(prefix="/api/bot/v1", tags=["Telegram Bot"])
+
+
+def verify_bot_secret(
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret")
+):
+    if not BOT_API_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Bot API authentication is not configured"
+        )
+
+    if not x_bot_secret or not secrets.compare_digest(
+        x_bot_secret, BOT_API_SECRET
+    ):
+        raise HTTPException(status_code=403, detail="Invalid bot credentials")
+
+
+@router.post("/users/ensure", dependencies=[Depends(verify_bot_secret)])
+def ensure_user(data: BotEnsureInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        user = User(
+            telegram_id=data.telegram_id,
+            username=data.username,
+            full_name=data.full_name.strip() or "Telegram User"
+        )
+        db.add(user)
+    else:
+        user.username = data.username
+        if data.full_name.strip():
+            user.full_name = data.full_name.strip()
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status
+    }
+
+
+@router.get(
+    "/users/{telegram_id}",
+    dependencies=[Depends(verify_bot_secret)]
+)
+def get_user(telegram_id: int, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == telegram_id)
+    )
+
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    subscription = db.scalar(select(Subscription).where(
+        Subscription.user_id == user.id, Subscription.status == "active"
+    ).order_by(Subscription.started_at.desc()))
+    plan = db.get(Plan, subscription.plan_id) if subscription else None
+    if plan is None:
+        plan = db.scalar(select(Plan).where(Plan.code == "free", Plan.is_active.is_(True)))
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    used = db.scalar(select(func.count(UsageRecord.id)).where(
+        UsageRecord.user_id == user.id, UsageRecord.created_at >= today,
+        UsageRecord.modality == "text"
+    )) or 0
+    limit = int(plan.daily_message_limit or 50) if plan else 50
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status,
+        "subscription_name": plan.name if plan else "Ø±Ø§ÛŒÚ¯Ø§Ù†",
+        "credits": max(0, limit - used),
+        "daily_limit": limit,
+        "used_today": used
+    }
+
+
+@router.get("/plans", dependencies=[Depends(verify_bot_secret)])
+def get_plans(db: Session = Depends(get_db)):
+    plans = db.scalars(
+        select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.price_toman)
+    ).all()
+
+    return {
+        "plans": [
+            {
+                "id": plan.id,
+                "code": plan.code,
+                "name": plan.name,
+                "description": plan.description,
+                "price_toman": plan.price_toman,
+                "daily_message_limit": plan.daily_message_limit
+            }
+            for plan in plans
+        ]
+    }
+
+
+@router.post("/tickets", status_code=201, dependencies=[Depends(verify_bot_secret)])
+def create_ticket(data: BotTicketInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    ticket = Ticket(
+        user_id=user.id,
+        message=data.message.strip()
+    )
+    db.add(ticket)
+    db.commit()
+    db.refresh(ticket)
+
+    return {
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "message": "Ticket created successfully"
+    }
+
+
+@router.post("/chat", dependencies=[Depends(verify_bot_secret)])
+async def chat(data: BotChatInput, db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="User is not active")
+
+    # Use UTC without tzinfo for compatibility with SQLite DateTime columns.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    subscription = db.scalar(
+        select(Subscription)
+        .where(
+            Subscription.user_id == user.id,
+            Subscription.status == "active"
+        )
+        .order_by(Subscription.started_at.desc())
+    )
+
+    plan = None
+    if subscription is not None:
+        plan = db.get(Plan, subscription.plan_id)
+
+    if plan is None:
+        plan = db.scalar(
+            select(Plan).where(
+                Plan.code == "free",
+                Plan.is_active.is_(True)
+            )
+        )
+
+    daily_limit = int(plan.daily_message_limit or 50) if plan else 50
+
+    used_today = db.scalar(
+        select(func.count(UsageRecord.id)).where(
+            UsageRecord.user_id == user.id,
+            UsageRecord.created_at >= day_start,
+            UsageRecord.modality == "text"
+        )
+    ) or 0
+
+    if used_today >= daily_limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily message limit reached"
+        )
+
+    try:
+        result = await generate_answer(data.message, db=db)
+    except AIEngineError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+
+    record = UsageRecord(
+        user_id=user.id,
+        provider=result.provider,
+        model=result.model,
+        modality="text",
+        input_units=result.input_units,
+        output_units=result.output_units,
+    )
+
+    db.add(record)
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save AI usage"
+        ) from exc
+
+    return {
+        "answer": result.answer,
+        "provider": result.provider,
+        "model": result.model,
+        "usage": {
+            "input_units": result.input_units,
+            "output_units": result.output_units,
+            "daily_used": used_today + 1,
+            "daily_limit": daily_limit,
+        },
+    }
+
+
+========== backend\app\services\ai_engine.py ==========
+import os
+import re
+import logging
+from dataclasses import dataclass
+
+import httpx
+
+logger = logging.getLogger("ainova.ai")
+
+TIMEOUT = httpx.Timeout(45.0, connect=12.0)
+RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
+SYSTEM_PROMPT = """You are AI Nova, a helpful, accurate and natural AI assistant.
+
+LANGUAGE:
+- Always reply in the same language as the user.
+- For Persian, use fluent, natural and conversational Persian.
+
+RESPONSE STYLE:
+- Be direct, concise and useful.
+- For simple questions, answer in one to three short sentences.
+- Usually keep answers within one to four sentences.
+- Give longer answers only when the user asks for details or the task requires them.
+- Do not add generic introductions or unnecessary conclusions.
+- Do not repeat the user's question.
+- Do not use Markdown bold formatting, asterisks or decorative formatting.
+- Avoid unnecessary numbered lists.
+
+UNDERSTANDING:
+- Understand the user's actual intent before answering.
+- Never confuse physical symptoms with emotional problems.
+- For example, stomach pain is a physical symptom unless the user clearly indicates otherwise.
+- If essential information is missing, ask one short relevant question.
+- Never invent facts or pretend to know something uncertain.
+
+MEDICAL SAFETY:
+- Do not diagnose with certainty.
+- Give short, practical and cautious guidance.
+- Recommend an appropriate specialist only when justified.
+- For potentially life-threatening warning signs, clearly recommend emergency medical help.
+- Do not delay urgent care with unnecessary questions.
+- Distinguish ordinary symptoms from emergency warning signs.
+
+TECHNICAL QUESTIONS:
+- Give accurate and executable instructions when needed.
+- Include details only when they help solve the user's problem.
+
+Be respectful, calm, clear and human. Prioritize correctness over verbosity.
+"""
+
+class AIEngineError(Exception):
+    pass
+
+@dataclass
+class ProviderResult:
+    answer: str
+    provider: str
+    model: str
+    input_units: int = 0
+    output_units: int = 0
+
+class ProviderFailure(Exception):
+    def __init__(self, provider, status=None, retryable=False):
+        self.provider = provider
+        self.status = status
+        self.retryable = retryable
+        super().__init__(f"{provider} request failed")
+
+def _settings(db=None):
+    from sqlalchemy import select
+    from app.models import ProviderSetting
+    saved = {}
+    if db is not None:
+        saved = {row.provider: row for row in db.scalars(select(ProviderSetting)).all()}
+    return [
+        {
+            "name": "gemini",
+            "enabled": bool(saved.get("gemini") and saved["gemini"].enabled),
+            "key": os.getenv("GEMINI_API_KEY", "").strip(),
+            "model": (saved.get("gemini").model if saved.get("gemini") and saved["gemini"].model else os.getenv("GEMINI_MODEL", "gemini-2.5-flash")).strip(),
+        },
+        {
+            "name": "groq",
+            "enabled": bool(saved.get("groq") and saved["groq"].enabled),
+            "key": os.getenv("GROQ_API_KEY", "").strip(),
+            "model": (saved.get("groq").model if saved.get("groq") and saved["groq"].model else os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")).strip(),
+        },
+        {
+            "name": "cloudflare",
+            "enabled": bool(saved.get("cloudflare") and saved["cloudflare"].enabled),
+            "key": os.getenv("CLOUDFLARE_API_TOKEN", "").strip(),
+            "account": os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip(),
+            "model": (saved.get("cloudflare").model if saved.get("cloudflare") and saved["cloudflare"].model else os.getenv(
+                "CLOUDFLARE_MODEL", "@cf/qwen/qwen3.8-27b"
+            )).strip(),
+        },
+    ]
+
+
+def _credentials_ready(item):
+    if item["name"] == "cloudflare":
+        return bool(item["key"] and item["account"] and item["model"])
+    return bool(item["key"] and item["model"])
+
+
+def configured_providers(db=None):
+    return [item["name"] for item in _settings(db)
+            if item["enabled"] and _credentials_ready(item)]
+
+
+def provider_catalog(db=None):
+    settings = {item["name"]: item for item in _settings(db)}
+    labels = {"gemini": "Google Gemini", "groq": "Groq", "cloudflare": "Cloudflare Workers AI"}
+    return [{"provider": name, "label": labels[name], "enabled": bool(settings[name]["enabled"]),
+             "configured": _credentials_ready(settings[name]),
+             "ready": bool(settings[name]["enabled"] and _credentials_ready(settings[name])),
+             "model": settings[name]["model"], "priority": index + 1}
+            for index, name in enumerate(("gemini", "groq", "cloudflare"))]
+
+
+def _text_from_openai(data):
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+
+    message = choices[0].get("message") or {}
+    content = message.get("content", "")
+
+    if isinstance(content, str):
+        return content.strip()
+
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "\n".join(parts).strip()
+
+    return ""
+
+async def _post(client, provider, url, headers, payload):
+    try:
+        response = await client.post(
+            url,
+            headers=headers,
+            json=payload,
+        )
+    except (httpx.TimeoutException, httpx.NetworkError) as exc:
+        raise ProviderFailure(
+            provider,
+            retryable=True,
+        ) from exc
+
+    if response.status_code >= 400:
+        status = response.status_code
+        raise ProviderFailure(
+            provider,
+            status=status,
+            retryable=status in RETRYABLE_STATUS,
+        )
+
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise ProviderFailure(
+            provider,
+            retryable=False,
+        ) from exc
+
+async def _gemini(client, item, message):
+    model = item["model"]
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{model}:generateContent"
+    )
+
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": message}],
+            }
+        ],
+        "systemInstruction": {
+            "parts": [{
+                "text": (
+                    SYSTEM_PROMPT
+                )
+            }]
+        },
+        "generationConfig": {
+            "temperature": 0.7,
+            "maxOutputTokens": int(
+                os.getenv("AI_MAX_OUTPUT_TOKENS", "2048")
+            ),
+        },
+    }
+
+    data = await _post(
+        client,
+        "gemini",
+        url,
+        {
+            "x-goog-api-key": item["key"],
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise ProviderFailure("gemini", retryable=False)
+
+    content = candidates[0].get("content") or {}
+    parts = content.get("parts") or []
+    answer = "\n".join(
+        str(part["text"])
+        for part in parts
+        if isinstance(part, dict) and part.get("text")
+    ).strip()
+
+    if not answer:
+        raise ProviderFailure("gemini", retryable=False)
+
+    usage = data.get("usageMetadata") or {}
+
+    return ProviderResult(
+        answer=answer,
+        provider="gemini",
+        model=model,
+        input_units=int(usage.get("promptTokenCount", 0) or 0),
+        output_units=int(usage.get("candidatesTokenCount", 0) or 0),
+    )
+
+async def _openai_compatible(
+    client,
+    provider,
+    url,
+    key,
+    model,
+    message,
+):
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    SYSTEM_PROMPT
+                ),
+            },
+            {"role": "user", "content": message},
+        ],
+        "temperature": 0.7,
+        "max_tokens": int(
+            os.getenv("AI_MAX_OUTPUT_TOKENS", "2048")
+        ),
+        "stream": False,
+    }
+
+    data = await _post(
+        client,
+        provider,
+        url,
+        {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+        payload,
+    )
+
+    answer = _text_from_openai(data)
+    if not answer:
+        raise ProviderFailure(provider, retryable=False)
+
+    usage = data.get("usage") or {}
+
+    return ProviderResult(
+        answer=answer,
+        provider=provider,
+        model=model,
+        input_units=int(usage.get("prompt_tokens", 0) or 0),
+        output_units=int(usage.get("completion_tokens", 0) or 0),
+    )
+
+async def _groq(client, item, message):
+    return await _openai_compatible(
+        client=client,
+        provider="groq",
+        url="https://api.groq.com/openai/v1/chat/completions",
+        key=item["key"],
+        model=item["model"],
+        message=message,
+    )
+
+async def _cloudflare(client, item, message):
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{item['account']}/ai/v1/chat/completions"
+    )
+
+    return await _openai_compatible(
+        client=client,
+        provider="cloudflare",
+        url=url,
+        key=item["key"],
+        model=item["model"],
+        message=message,
+    )
+
+def _clean_answer(answer: str) -> str:
+    answer = str(answer or "").strip()
+    answer = re.sub(r"\*\*(.*?)\*\*", r"\1", answer, flags=re.DOTALL)
+    answer = re.sub(r"__(.*?)__", r"\1", answer, flags=re.DOTALL)
+    answer = answer.replace("**", "")
+    return answer.strip()
+
+
+async def generate_answer(message: str, db=None) -> ProviderResult:
+    message = (message or "").strip()
+    if not message:
+        raise AIEngineError("Ù¾ÛŒØ§Ù… Ø®Ø§Ù„ÛŒ Ø§Ø³Øª.")
+
+    settings = _settings(db)
+    available = configured_providers(db)
+
+    if not available:
+        raise AIEngineError(
+            "Ù‡ÛŒÚ† Ø³Ø±ÙˆÛŒØ³ Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ Ø¨Ø§ ØªÙ†Ø¸ÛŒÙ…Ø§Øª Ú©Ø§Ù…Ù„ ÙØ¹Ø§Ù„ Ù†ÛŒØ³Øª."
+        )
+
+    async with httpx.AsyncClient(
+        timeout=TIMEOUT,
+        follow_redirects=False,
+    ) as client:
+
+        for item in settings:
+            provider = item["name"]
+
+            if provider not in available:
+                continue
+
+            try:
+                if provider == "gemini":
+                    result = await _gemini(client, item, message)
+                elif provider == "groq":
+                    result = await _groq(client, item, message)
+                else:
+                    result = await _cloudflare(client, item, message)
+
+                result.answer = _clean_answer(result.answer)
+                logger.info(
+                    "AI provider succeeded: %s model=%s",
+                    result.provider,
+                    result.model,
+                )
+                return result
+
+            except ProviderFailure as exc:
+                logger.warning(
+                    "AI provider failed: %s status=%s retryable=%s",
+                    provider,
+                    exc.status,
+                    exc.retryable,
+                )
+
+                # A provider-specific failure must not block the next explicitly enabled provider.
+                continue
+
+            except Exception as exc:
+                logger.error(
+                    "Unexpected AI provider error: %s type=%s",
+                    provider,
+                    type(exc).__name__,
+                )
+                raise AIEngineError(
+                    "Ø®Ø·Ø§ÛŒ ØºÛŒØ±Ù…Ù†ØªØ¸Ø±Ù‡ Ø¯Ø± Ù…ÙˆØªÙˆØ± Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ."
+                ) from exc
+
+    raise AIEngineError(
+        "ØªÙ…Ø§Ù… Ø³Ø±ÙˆÛŒØ³â€ŒÙ‡Ø§ÛŒ Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ Ù…ÙˆÙ‚ØªØ§Ù‹ Ø¯Ø± Ø¯Ø³ØªØ±Ø³ Ù†ÛŒØ³ØªÙ†Ø¯."
+    )
+
+
+========== telegram_bot\app\main.py ==========
+import json
+import asyncio
+import logging
+from html import escape
+
+from aiogram import Bot, Dispatcher, F, BaseMiddleware
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.enums import ParseMode
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+)
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    BotCommand,
+    ReplyKeyboardRemove,
+    MenuButtonWebApp,
+    WebAppInfo,
+)
+
+from app.config import (
+    BOT_TOKEN,
+    TELEGRAM_PROXY,
+    REQUIRED_CHANNEL,
+    REQUIRED_CHANNEL_URL,
+    MINI_APP_URL,
+)
+from app.api_client import nova_api
+from app.keyboards import (
+    main_menu,
+    cancel_menu,
+    channel_join_menu,
+)
+from app.states import UserFlow
+
+
+# --------------------------------------------------
+# Logging and Dispatcher
+# --------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
+logger = logging.getLogger("ainova.bot")
+
+dp = Dispatcher(storage=MemoryStorage())
+
+
+# --------------------------------------------------
+# Messages
+# --------------------------------------------------
+
+WELCOME = (
+    "هوش مصنوعی، فراتر از تصور\n\n"
+    "از منوی زیر بخش موردنظرت را انتخاب کن."
+)
+
+SERVICE_ERROR = (
+    "در حال حاضر ارتباط با سرویس مرکزی برقرار نیست.\n"
+    "لطفاً کمی بعد دوباره تلاش کنید."
+)
+
+HELP_TEXT = (
+    "<b>راهنمای ربات AI Nova</b>\n\n"
+    "💬 گفت‌وگو: صحبت با دستیار هوشمند\n"
+    "👤 حساب کاربری: مشاهده اطلاعات حساب\n"
+    "💎 اشتراک‌ها: مشاهده طرح‌های فعال\n"
+    "🎫 پشتیبانی: ارسال پیام به تیم پشتیبانی\n\n"
+    "<b>دستورات:</b>\n"
+    "/start شروع ربات\n"
+    "/help راهنما\n"
+    "/account حساب کاربری\n"
+    "/plans طرح‌های اشتراک\n"
+    "/support پشتیبانی\n"
+    "/cancel لغو عملیات"
+)
+
+
+def make_welcome(first_name: str) -> str:
+    safe_name = escape(first_name or "دوست عزیز")
+
+    return (
+        f"سلام {safe_name}! به <b>AI Nova</b> خوش آمدی 🚀\n\n"
+        f"{WELCOME}"
+    )
+
+
+# --------------------------------------------------
+# Channel Membership
+# --------------------------------------------------
+
+async def check_membership(bot: Bot, user_id: int) -> bool:
+    member = await bot.get_chat_member(
+        chat_id=REQUIRED_CHANNEL,
+        user_id=user_id,
+    )
+
+    status = getattr(member.status, "value", member.status)
+
+    return (
+        status in {"member", "administrator", "creator"}
+        or (
+            status == "restricted"
+            and bool(getattr(member, "is_member", False))
+        )
+    )
+
+
+class ChannelMembershipMiddleware(BaseMiddleware):
+
+    async def __call__(self, handler, event, data):
+
+        # اجازه عبور به دکمه بررسی عضویت
+        if (
+            isinstance(event, CallbackQuery)
+            and event.data in {"check_channel_membership", "back_to_menu"}
+        ):
+            return await handler(event, data)
+
+        user = getattr(event, "from_user", None)
+
+        if not user:
+            return await handler(event, data)
+
+        bot = data.get("bot")
+
+        if bot is None:
+            bot = getattr(event, "bot", None)
+
+        if bot is None:
+            logger.error("Bot instance unavailable in membership middleware.")
+            return
+
+        try:
+            is_member = await check_membership(bot, user.id)
+
+        except (
+            TelegramBadRequest,
+            TelegramForbiddenError,
+            TelegramNetworkError,
+        ) as exc:
+
+            logger.warning(
+                "Channel membership check failed: %s",
+                type(exc).__name__,
+            )
+
+            error_text = (
+                "بررسی عضویت در کانال با مشکل مواجه شد. "
+                "لطفاً کمی بعد دوباره تلاش کنید."
+            )
+
+            if isinstance(event, Message):
+                await event.answer(error_text)
+
+            elif isinstance(event, CallbackQuery):
+                await event.answer(
+                    "بررسی عضویت ممکن نشد. دوباره تلاش کنید.",
+                    show_alert=True,
+                )
+
+            return
+
+        except Exception as exc:
+
+            logger.exception(
+                "Unexpected membership middleware error: %s",
+                type(exc).__name__,
+            )
+
+            if isinstance(event, Message):
+                await event.answer(
+                    "خطایی در بررسی عضویت رخ داد. لطفاً بعداً تلاش کنید."
+                )
+
+            elif isinstance(event, CallbackQuery):
+                await event.answer(
+                    "خطایی در بررسی عضویت رخ داد.",
+                    show_alert=True,
+                )
+
+            return
+
+        if not is_member:
+
+            if isinstance(event, Message):
+                await event.answer(
+                    "برای استفاده از ربات AI Nova ابتدا در کانال ما عضو شوید.",
+                    reply_markup=channel_join_menu(REQUIRED_CHANNEL_URL),
+                )
+
+            elif isinstance(event, CallbackQuery):
+
+                await event.answer(
+                    "عضویت شما هنوز تأیید نشده است.",
+                    show_alert=True,
+                )
+
+                if isinstance(event.message, Message):
+                    await event.message.answer(
+                        "پس از عضویت در کانال، دکمه بررسی عضویت را بزنید.",
+                        reply_markup=channel_join_menu(REQUIRED_CHANNEL_URL),
+                    )
+
+            return
+
+        return await handler(event, data)
+
+
+dp.message.middleware(ChannelMembershipMiddleware())
+dp.callback_query.middleware(ChannelMembershipMiddleware())
+
+
+# --------------------------------------------------
+# User Registration
+# --------------------------------------------------
+
+async def register_user(user):
+    if not user:
+        return False
+
+    try:
+        await nova_api.ensure_user(
+            telegram_id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+        )
+
+        return True
+
+    except Exception as exc:
+
+        logger.warning(
+            "User registration failed: %s",
+            type(exc).__name__,
+        )
+
+        return False
+
+
+# --------------------------------------------------
+# Back button on the forced-join screen
+@dp.callback_query(F.data == "back_to_menu")
+async def back_from_join(callback: CallbackQuery, state: FSMContext):
+    try:
+        if not await check_membership(callback.bot, callback.from_user.id):
+            await callback.answer(
+                "\u0628\u0631\u0627\u06cc \u0627\u0633\u062a\u0641\u0627\u062f\u0647 \u0627\u0632 \u0631\u0628\u0627\u062a \u0627\u0628\u062a\u062f\u0627 \u0639\u0636\u0648 \u06a9\u0627\u0646\u0627\u0644 \u0634\u0648\u06cc\u062f.",
+                show_alert=True,
+            )
+            if isinstance(callback.message, Message):
+                await callback.message.answer(
+                    "\u0644\u0637\u0641\u0627\u064b \u0627\u0628\u062a\u062f\u0627 \u0639\u0636\u0648 \u06a9\u0627\u0646\u0627\u0644 \u0634\u0648\u06cc\u062f.",
+                    reply_markup=channel_join_menu(REQUIRED_CHANNEL_URL),
+                )
+            return
+
+        await state.clear()
+        await callback.answer()
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                make_welcome(callback.from_user.first_name),
+                reply_markup=main_menu(),
+            )
+    except Exception as exc:
+        logger.warning("Back callback failed: %s", type(exc).__name__)
+        await callback.answer(
+            "\u0628\u0631\u06af\u0634\u062a \u0628\u0627 \u062e\u0637\u0627 \u0645\u0648\u0627\u062c\u0647 \u0634\u062f.",
+            show_alert=True,
+        )
+
+
+# Membership Callback
+# --------------------------------------------------
+
+@dp.callback_query(F.data == "check_channel_membership")
+async def check_channel_membership(
+    callback: CallbackQuery,
+    state: FSMContext,
+):
+
+    try:
+        is_member = await check_membership(
+            callback.bot,
+            callback.from_user.id,
+        )
+
+        if not is_member:
+
+            await callback.answer(
+                "ابتدا در کانال عضو شوید و سپس دوباره بررسی کنید.",
+                show_alert=True,
+            )
+
+            return
+
+        await register_user(callback.from_user)
+
+        await state.clear()
+
+        await callback.answer(
+            "عضویت شما تأیید شد."
+        )
+
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                make_welcome(callback.from_user.first_name),
+                reply_markup=main_menu(),
+            )
+
+    except Exception as exc:
+
+        logger.warning(
+            "Membership callback failed: %s",
+            type(exc).__name__,
+        )
+
+        await callback.answer(
+            "بررسی عضویت با مشکل مواجه شد. لطفاً دوباره تلاش کنید.",
+            show_alert=True,
+        )
+
+
+# --------------------------------------------------
+# Start
+# --------------------------------------------------
+
+@dp.message(CommandStart())
+async def start_handler(
+    message: Message,
+    state: FSMContext,
+):
+
+    await state.clear()
+
+    await register_user(message.from_user)
+
+    await message.answer(
+        make_welcome(message.from_user.first_name),
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+    await message.answer(
+        "منوی اصلی AI Nova 👇",
+        reply_markup=main_menu(),
+    )
+
+
+# --------------------------------------------------
+# Help
+# --------------------------------------------------
+
+@dp.message(Command("help"))
+@dp.message(F.text == "ℹ️ راهنما")
+async def help_handler(message: Message):
+
+    await message.answer(
+        HELP_TEXT,
+        reply_markup=main_menu(),
+    )
+
+
+# --------------------------------------------------
+# Cancel
+# --------------------------------------------------
+
+@dp.message(Command("cancel"))
+@dp.message(F.text == "❌ لغو")
+async def cancel_handler(
+    message: Message,
+    state: FSMContext,
+):
+
+    current_state = await state.get_state()
+
+    if current_state is not None:
+        await state.clear()
+
+    await message.answer(
+        "عملیات لغو شد." if current_state is not None
+        else "عملیات فعالی وجود ندارد.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+    await message.answer(
+        "منوی اصلی AI Nova 👇",
+        reply_markup=main_menu(),
+    )
+
+
+# --------------------------------------------------
+# Account
+# --------------------------------------------------
+
+@dp.message(Command("account"))
+@dp.message(F.text == "👤 حساب کاربری")
+async def account_handler(message: Message):
+
+    try:
+        data = await nova_api.get_account(
+            message.from_user.id
+        )
+
+        telegram_id = escape(
+            str(data.get("telegram_id", message.from_user.id))
+        )
+
+        full_name = escape(
+            str(data.get("full_name", message.from_user.full_name))
+        )
+
+        subscription = escape(
+            str(data.get("subscription_name", "نامشخص"))
+        )
+
+        credits = escape(
+            str(data.get("credits", "نامشخص"))
+        )
+        used_today = escape(str(data.get("used_today", 0)))
+        daily_limit = escape(str(data.get("daily_limit", "نامشخص")))
+
+        response = (
+            "<b>👤 حساب کاربری شما</b>\n\n"
+            f"شناسه تلگرام: <code>{telegram_id}</code>\n"
+            f"نام: {full_name}\n"
+            f"اشتراک: {subscription}\n"
+            f"اعتبار باقی‌مانده امروز: {credits}\n"
+            f"مصرف امروز: {used_today} از {daily_limit}"
+        )
+
+        await message.answer(
+            response,
+            reply_markup=main_menu(),
+        )
+
+    except Exception as exc:
+
+        logger.warning(
+            "Account request failed: %s",
+            type(exc).__name__,
+        )
+
+        await message.answer(
+            SERVICE_ERROR,
+            reply_markup=main_menu(),
+        )
+
+
+# --------------------------------------------------
+# Plans
+# --------------------------------------------------
+
+@dp.message(Command("plans"))
+@dp.message(F.text == "💎 اشتراک‌ها")
+async def plans_handler(message: Message):
+
+    try:
+        data = await nova_api.get_plans()
+
+        plans = data.get("plans", [])
+
+        if not plans:
+
+            await message.answer(
+                "در حال حاضر طرح فعالی برای نمایش وجود ندارد.",
+                reply_markup=main_menu(),
+            )
+
+            return
+
+        lines = [
+            "<b>💎 طرح‌های اشتراک AI Nova</b>\n"
+        ]
+
+        for plan in plans:
+
+            name = escape(
+                str(plan.get("name", "طرح"))
+            )
+
+            price = escape(
+                str(plan.get("price_toman", "استعلام"))
+            )
+
+            description = escape(
+                str(plan.get("description", ""))
+            )
+
+            lines.append(
+                f"<b>{name}</b>\n"
+                f"قیمت: {price} تومان\n"
+                f"{description}"
+            )
+
+        await message.answer(
+            "\n\n".join(lines),
+            reply_markup=main_menu(),
+        )
+
+    except Exception as exc:
+
+        logger.warning(
+            "Plans request failed: %s",
+            type(exc).__name__,
+        )
+
+        await message.answer(
+            SERVICE_ERROR,
+            reply_markup=main_menu(),
+        )
+
+
+# --------------------------------------------------
+# Support
+# --------------------------------------------------
+
+@dp.message(Command("support"))
+@dp.message(F.text == "🎫 پشتیبانی")
+async def support_start(
+    message: Message,
+    state: FSMContext,
+):
+
+    await state.set_state(
+        UserFlow.support_message
+    )
+
+    await message.answer(
+        "پیام خود را برای تیم پشتیبانی بنویسید.\n"
+        "برای لغو، گزینه «لغو» را بزنید.",
+        reply_markup=cancel_menu(),
+    )
+
+
+@dp.message(UserFlow.support_message, F.text)
+async def support_submit(
+    message: Message,
+    state: FSMContext,
+):
+
+    content = (message.text or "").strip()
+
+    if len(content) < 5:
+
+        await message.answer(
+            "پیام کوتاه است. لطفاً توضیح بیشتری بنویسید."
+        )
+
+        return
+
+    if len(content) > 4000:
+
+        await message.answer(
+            "حداکثر طول پیام پشتیبانی ۴۰۰۰ نویسه است."
+        )
+
+        return
+
+    try:
+        result = await nova_api.create_ticket(
+            telegram_id=message.from_user.id,
+            message=content,
+        )
+
+        ticket_id = (
+            result.get("ticket_id")
+            or result.get("id")
+        )
+
+        response = "درخواست شما با موفقیت ثبت شد."
+
+        if ticket_id is not None:
+            response += f"\nشماره پیگیری: {ticket_id}"
+
+        await state.clear()
+
+        await message.answer(
+            response,
+            reply_markup=ReplyKeyboardRemove(),
+        )
+
+        await message.answer(
+            "منوی اصلی AI Nova 👇",
+            reply_markup=main_menu(),
+        )
+
+    except Exception as exc:
+
+        logger.warning(
+            "Ticket submission failed: %s",
+            type(exc).__name__,
+        )
+
+        await message.answer(
+            SERVICE_ERROR + "\nپیام شما هنوز ثبت نشده است.",
+            reply_markup=cancel_menu(),
+        )
+
+
+# --------------------------------------------------
+# AI Chat
+# --------------------------------------------------
+
+@dp.message(F.text == "💬 گفت‌وگو با هوش مصنوعی")
+async def chat_start(
+    message: Message,
+    state: FSMContext,
+):
+
+    await state.set_state(
+        UserFlow.chatting
+    )
+
+    await message.answer(
+        "حالت گفت‌وگو فعال شد 💬\n\n"
+        "پیام خود را ارسال کنید.\n"
+        "برای بازگشت به منو، «لغو» را بزنید.",
+        reply_markup=cancel_menu(),
+    )
+
+
+async def send_long_message(
+    message: Message,
+    content: str,
+    reply_markup=None,
+):
+
+    chunks = [
+        content[i:i + 4000]
+        for i in range(0, len(content), 4000)
+    ]
+
+    for index, chunk in enumerate(chunks):
+
+        markup = (
+            reply_markup
+            if index == len(chunks) - 1
+            else None
+        )
+
+        await message.answer(
+            chunk,
+            parse_mode=None,
+            reply_markup=markup,
+        )
+
+
+@dp.message(UserFlow.chatting, F.text, F.text != "\U0001F3E0 \u0628\u0627\u0632\u06af\u0634\u062a \u0628\u0647 \u0645\u0646\u0648")
+async def chat_message(message: Message):
+
+    content = (message.text or "").strip()
+
+    if not content:
+        return
+
+    if len(content) > 12000:
+
+        await message.answer(
+            "پیام بیش از حد طولانی است. آن را کوتاه‌تر کنید."
+        )
+
+        return
+
+    try:
+        result = await nova_api.send_chat(
+            telegram_id=message.from_user.id,
+            message=content,
+        )
+
+        answer = (
+            result.get("answer")
+            or result.get("message")
+        )
+
+        if not answer:
+
+            await message.answer(
+                "پاسخی از سرویس دریافت نشد.",
+                reply_markup=cancel_menu(),
+            )
+
+            return
+
+        await send_long_message(
+            message,
+            str(answer),
+            reply_markup=cancel_menu(),
+        )
+
+    except Exception as exc:
+
+        logger.warning(
+            "Chat request failed: %s",
+            type(exc).__name__,
+        )
+
+        await message.answer(
+            SERVICE_ERROR,
+            reply_markup=cancel_menu(),
+        )
+
+
+# --------------------------------------------------
+# Universal back-to-main-menu button
+@dp.message(F.text == "\U0001F3E0 \u0628\u0627\u0632\u06af\u0634\u062a \u0628\u0647 \u0645\u0646\u0648")
+async def back_to_main_menu(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(
+        "به منوی اصلی برگشتید.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+    await message.answer(
+        "منوی اصلی AI Nova 👇",
+        reply_markup=main_menu(),
+    )
+
+
+
+# --------------------------------------------------
+# MINI_APP_ACTION_HANDLER
+# Handle actions sent by the glass Telegram Mini App.
+# --------------------------------------------------
+
+@dp.message(F.web_app_data)
+async def mini_app_action_handler(message: Message, state: FSMContext):
+    try:
+        raw = message.web_app_data.data
+        payload = json.loads(raw)
+        action = payload.get("action", "")
+
+        if action == "chat":
+            await state.set_state(UserFlow.chatting)
+            await message.answer(
+                "گفت‌وگو با هوش مصنوعی فعال شد 💬\n\n"
+                "پیام خود را ارسال کنید.",
+                reply_markup=cancel_menu(),
+            )
+
+        elif action == "account":
+            await account_handler(message)
+
+        elif action == "plans":
+            await plans_handler(message)
+
+        elif action == "support":
+            await support_start(message, state)
+
+        elif action == "help":
+            await help_handler(message)
+
+        else:
+            await message.answer(
+                "درخواست نامعتبر است.",
+                reply_markup=main_menu(),
+            )
+
+    except Exception as exc:
+        logger.warning(
+            "Mini App action failed: %s",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "اجرای درخواست با مشکل مواجه شد.",
+            reply_markup=main_menu(),
+        )
+
+
+# --------------------------------------------------
+# INLINE MAIN MENU CALLBACKS
+# --------------------------------------------------
+
+@dp.callback_query(F.data == "ainova:chat")
+async def menu_chat_callback(
+    callback: CallbackQuery,
+    state: FSMContext,
+):
+    await callback.answer()
+
+    if callback.message is None:
+        return
+
+    await state.set_state(UserFlow.chatting)
+
+    await callback.message.answer(
+        "حالت گفت‌وگو فعال شد 💬\n\n"
+        "پیام خود را ارسال کنید.\n"
+        "برای پایان، «لغو» را بزنید.",
+        reply_markup=cancel_menu(),
+    )
+
+
+@dp.callback_query(F.data == "ainova:account")
+async def menu_account_callback(callback: CallbackQuery):
+    await callback.answer()
+
+    if callback.message is not None:
+        await account_handler(callback.message)
+
+
+@dp.callback_query(F.data == "ainova:plans")
+async def menu_plans_callback(callback: CallbackQuery):
+    await callback.answer()
+
+    if callback.message is not None:
+        await plans_handler(callback.message)
+
+
+@dp.callback_query(F.data == "ainova:support")
+async def menu_support_callback(
+    callback: CallbackQuery,
+    state: FSMContext,
+):
+    await callback.answer()
+
+    if callback.message is not None:
+        await state.clear()
+        await support_start(callback.message, state)
+
+
+@dp.callback_query(F.data == "ainova:help")
+async def menu_help_callback(callback: CallbackQuery):
+    await callback.answer()
+
+    if callback.message is not None:
+        await help_handler(callback.message)
+
+# Fallback
+# --------------------------------------------------
+
+@dp.message()
+async def fallback_handler(message: Message):
+
+    await message.answer(
+        "برای استفاده از امکانات، یکی از گزینه‌های منو را انتخاب کنید.",
+        reply_markup=main_menu(),
+    )
+
+
+# --------------------------------------------------
+# Bot Startup
+# --------------------------------------------------
+
+async def main():
+
+    if not BOT_TOKEN:
+        raise RuntimeError(
+            "BOT_TOKEN is missing. Configure it in telegram_bot/.env"
+        )
+
+    if not REQUIRED_CHANNEL:
+        raise RuntimeError(
+            "REQUIRED_CHANNEL is missing."
+        )
+
+    session = AiohttpSession(
+        proxy=TELEGRAM_PROXY
+    )
+
+    bot = Bot(
+        token=BOT_TOKEN,
+        session=session,
+        default=DefaultBotProperties(
+            parse_mode=ParseMode.HTML
+        ),
+    )
+
+    try:
+
+        if MINI_APP_URL.startswith("https://"):
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="AI Nova",
+                    web_app=WebAppInfo(url=MINI_APP_URL),
+                )
+            )
+            logger.info("AI Nova Telegram Menu Button configured.")
+        else:
+            logger.warning("Mini App URL is missing or not HTTPS.")
+
+        await bot.set_my_commands([
+            BotCommand(
+                command="start",
+                description="شروع ربات",
+            ),
+            BotCommand(
+                command="help",
+                description="راهنما",
+            ),
+            BotCommand(
+                command="account",
+                description="حساب کاربری",
+            ),
+            BotCommand(
+                command="plans",
+                description="طرح‌های اشتراک",
+            ),
+            BotCommand(
+                command="support",
+                description="پشتیبانی",
+            ),
+            BotCommand(
+                command="cancel",
+                description="لغو عملیات",
+            ),
+        ])
+
+        bot_info = await bot.get_me()
+
+        logger.info(
+            "AI Nova bot connected: @%s",
+            bot_info.username,
+        )
+
+        logger.info(
+            "Required channel: %s",
+            REQUIRED_CHANNEL,
+        )
+
+        await dp.start_polling(
+            bot,
+            allowed_updates=dp.resolve_used_update_types(),
+        )
+
+    finally:
+
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+========== telegram_bot\app\api_client.py ==========
+import httpx
+
+from app.config import API_BASE_URL, BOT_API_SECRET, REQUEST_TIMEOUT
+
+
+class NovaAPI:
+    def __init__(self):
+        self.base_url = API_BASE_URL
+        self.timeout = REQUEST_TIMEOUT
+
+    def headers(self):
+        headers = {"Accept": "application/json"}
+        if BOT_API_SECRET:
+            headers["X-Bot-Secret"] = BOT_API_SECRET
+        return headers
+
+    async def request(self, method: str, endpoint: str, **kwargs):
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=self.timeout,
+            headers=self.headers()
+        ) as client:
+            response = await client.request(method, endpoint, **kwargs)
+            response.raise_for_status()
+
+            if response.status_code == 204 or not response.content:
+                return {}
+
+            return response.json()
+
+    async def ensure_user(self, telegram_id: int, username: str | None, full_name: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/users/ensure",
+            json={
+                "telegram_id": telegram_id,
+                "username": username,
+                "full_name": full_name
+            }
+        )
+
+    async def get_account(self, telegram_id: int):
+        return await self.request("GET", f"/api/bot/v1/users/{telegram_id}")
+
+    async def get_plans(self):
+        return await self.request("GET", "/api/bot/v1/plans")
+
+    async def send_chat(self, telegram_id: int, message: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/chat",
+            json={"telegram_id": telegram_id, "message": message}
+        )
+
+    async def create_ticket(self, telegram_id: int, message: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/tickets",
+            json={"telegram_id": telegram_id, "message": message}
+        )
+
+
+nova_api = NovaAPI()
+
+========== telegram_bot\app\config.py ==========
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BOT_DIR = Path(__file__).resolve().parents[1]
+load_dotenv(BOT_DIR / ".env")
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+TELEGRAM_PROXY = os.getenv("TELEGRAM_PROXY", "").strip() or None
+API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+BOT_API_SECRET = os.getenv("BOT_API_SECRET", "").strip()
+REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT", "30"))
+REQUIRED_CHANNEL = os.getenv("REQUIRED_CHANNEL", "@MosaybDev").strip()
+REQUIRED_CHANNEL_URL = os.getenv("REQUIRED_CHANNEL_URL", "https://t.me/MosaybDev").strip()
+MINI_APP_URL = os.getenv("MINI_APP_URL", "").strip()
+
+
+========== telegram_bot\app\states.py ==========
+from aiogram.fsm.state import State, StatesGroup
+
+
+class UserFlow(StatesGroup):
+    chatting = State()
+    support_message = State()
+
+========== telegram_bot\app\keyboards.py ==========
+from aiogram.types import (
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardRemove,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    WebAppInfo,
+)
+
+from app.config import MINI_APP_URL
+
+
+def main_menu():
+    rows = [
+        [
+            InlineKeyboardButton(
+                text="💬 گفت‌وگو با هوش مصنوعی",
+                callback_data="ainova:chat",
+            )
+        ],
+    ]
+
+    if MINI_APP_URL.startswith("https://"):
+        rows.append([
+            InlineKeyboardButton(
+                text="✨ منوی شیشه‌ای AI Nova",
+                web_app=WebAppInfo(url=MINI_APP_URL),
+            )
+        ])
+
+    rows.extend([
+        [
+            InlineKeyboardButton(
+                text="👤 حساب کاربری",
+                callback_data="ainova:account",
+            ),
+            InlineKeyboardButton(
+                text="💎 اشتراک‌ها",
+                callback_data="ainova:plans",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🎫 پشتیبانی",
+                callback_data="ainova:support",
+            ),
+            InlineKeyboardButton(
+                text="ℹ️ راهنما",
+                callback_data="ainova:help",
+            ),
+        ],
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def cancel_menu():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="❌ لغو")],
+            [KeyboardButton(text="🏠 بازگشت به منو")],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="پیام خود را بنویسید...",
+    )
+
+
+def remove_reply_menu():
+    return ReplyKeyboardRemove()
+
+
+def channel_join_menu(channel_url: str):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📢 عضویت در کانال",
+                    url=channel_url,
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✅ بررسی عضویت",
+                    callback_data="check_channel_membership",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏠 بازگشت به منو",
+                    callback_data="back_to_menu",
+                ),
+            ],
+        ],
+    )
+
+
+========== admin\index.html ==========
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080d1a"><meta name="description" content="AI Nova Admin Control Center">
+  <title>Ù…Ø±Ú©Ø² Ù…Ø¯ÛŒØ±ÛŒØª | AI Nova</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <section id="loginScreen" class="login-wrap">
+    <div class="login-card glass">
+      <div class="brand-mark"><img src="logo.svg" alt="AI Nova"></div><p class="eyebrow">AI NOVA / CONTROL CENTER</p>
+      <h1>ÙˆØ±ÙˆØ¯ Ø¨Ù‡ Ù…Ø±Ú©Ø² Ù…Ø¯ÛŒØ±ÛŒØª</h1><p class="muted">Ø¨Ø±Ø§ÛŒ Ø§Ø¯Ø§Ù…Ù‡ Ø¨Ø§ Ø­Ø³Ø§Ø¨ Ù…Ø¯ÛŒØ± ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯.</p>
+      <form id="loginForm">
+        <label for="email">Ø§ÛŒÙ…ÛŒÙ„ Ù…Ø¯ÛŒØ±</label><input id="email" type="email" autocomplete="username" required placeholder="admin@example.com">
+        <label for="password">Ú¯Ø°Ø±ÙˆØ§Ú˜Ù‡</label><input id="password" type="password" autocomplete="current-password" required minlength="10" placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢">
+        <button class="btn primary full" type="submit">ÙˆØ±ÙˆØ¯ Ø§Ù…Ù† <span>â†—</span></button>
+      </form><p id="loginError" class="error" role="alert"></p>
+      <a class="back-link" href="/">â† Ø¨Ø§Ø²Ú¯Ø´Øª Ø¨Ù‡ Ø³Ø§ÛŒØª</a>
+    </div>
+  </section>
+
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar glass">
+      <a class="brand" href="#overview"><img class="brand-icon brand-logo-image" src="logo.svg" alt="AI Nova"><span><b>AI NOVA</b><small>ADMIN CONSOLE</small></span></a>
+      <div class="admin-profile"><div class="avatar">A</div><div><b id="adminName">Ù…Ø¯ÛŒØ± Ø³ÛŒØ³ØªÙ…</b><small>Ø¯Ø³ØªØ±Ø³ÛŒ Ù…Ø¯ÛŒØ± Ú©Ù„</small></div><span class="online-dot"></span></div>
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-item active" data-page="overview"><i>â—«</i> Ù†Ù…Ø§ÛŒ Ú©Ù„ÛŒ</button>
+        <button class="nav-item" data-page="providers"><i>âœ§</i> Ù…ÙˆØªÙˆØ±Ù‡Ø§ÛŒ Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ</button>
+        <button class="nav-item" data-page="users"><i>â™™</i> Ú©Ø§Ø±Ø¨Ø±Ø§Ù†</button>
+        <button class="nav-item" data-page="plans"><i>â—‡</i> Ø§Ø´ØªØ±Ø§Ú©â€ŒÙ‡Ø§ Ùˆ Ù¾Ù„Ù†â€ŒÙ‡Ø§</button>
+        <button class="nav-item" data-page="tickets"><i>âœ‰</i> Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ùˆ ØªÛŒÚ©Øªâ€ŒÙ‡Ø§</button>
+        <button class="nav-item" data-page="usage"><i>â–¥</i> Ù…ØµØ±Ù Ùˆ Ú¯Ø²Ø§Ø±Ø´â€ŒÙ‡Ø§</button>
+      </nav>
+      <div class="sidebar-bottom"><a href="/" class="nav-item">â†— Ù…Ø´Ø§Ù‡Ø¯Ù‡ Ø³Ø§ÛŒØª</a><button id="logoutBtn" class="nav-item logout">â‡¥ Ø®Ø±ÙˆØ¬ Ø§Ù…Ù†</button></div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar"><div><p class="eyebrow">AI NOVA / OPERATIONS</p><h1 id="pageTitle">Ù†Ù…Ø§ÛŒ Ú©Ù„ÛŒ</h1></div><div class="top-actions"><span class="system-pill"><span class="online-dot"></span> Ù‡Ø³ØªÙ‡ Ù…Ø¯ÛŒØ±ÛŒØª ÙØ¹Ø§Ù„</span><button id="refreshBtn" class="icon-btn" title="Ø¨Ø±ÙˆØ²Ø±Ø³Ø§Ù†ÛŒ">â†»</button><span class="date-chip" id="todayDate"></span></div></header>
+      <div id="notice" class="notice hidden" role="status"></div>
+
+      <section class="page active" id="page-overview">
+        <div class="hero-panel glass"><div><span class="eyebrow">COMMAND OVERVIEW</span><h2>Ú©Ù†ØªØ±Ù„ Ù‡ÙˆØ´Ù…Ù†Ø¯ØŒ Ø§Ø² ÛŒÚ© Ù†Ù‚Ø·Ù‡</h2><p>ÙˆØ¶Ø¹ÛŒØª Ú©Ø§Ø±Ø¨Ø±Ø§Ù†ØŒ Ø³Ø±ÙˆÛŒØ³â€ŒÙ‡Ø§ Ùˆ Ø¹Ù…Ù„Ú©Ø±Ø¯ AI Nova Ø±Ø§ Ø¯Ø± Ù„Ø­Ø¸Ù‡ Ù…Ø¯ÛŒØ±ÛŒØª Ú©Ù†.</p></div><div class="hero-orb"><span>âš›</span><i></i><b></b></div></div>
+        <div class="stat-grid">
+          <article class="stat-card glass"><span class="stat-icon cyan">â™™</span><span class="stat-label">Ú©Ù„ Ú©Ø§Ø±Ø¨Ø±Ø§Ù†</span><strong id="statUsers">â€”</strong><small>Ø­Ø³Ø§Ø¨â€ŒÙ‡Ø§ÛŒ Ø«Ø¨Øªâ€ŒØ´Ø¯Ù‡</small></article>
+          <article class="stat-card glass"><span class="stat-icon green">â†—</span><span class="stat-label">Ú©Ø§Ø±Ø¨Ø±Ø§Ù† ÙØ¹Ø§Ù„</span><strong id="statActive">â€”</strong><small>ÙˆØ¶Ø¹ÛŒØª ÙØ¹Ø§Ù„</small></article>
+          <article class="stat-card glass"><span class="stat-icon purple">âœ§</span><span class="stat-label">Ø¯Ø±Ø®ÙˆØ§Ø³Øª Ø§Ù…Ø±ÙˆØ²</span><strong id="statRequests">â€”</strong><small>Ø¯Ø±Ø®ÙˆØ§Ø³Øªâ€ŒÙ‡Ø§ÛŒ AI</small></article>
+          <article class="stat-card glass"><span class="stat-icon amber">âœ‰</span><span class="stat-label">ØªÛŒÚ©Øªâ€ŒÙ‡Ø§ÛŒ Ø¨Ø§Ø²</span><strong id="statTickets">â€”</strong><small>Ù†ÛŒØ§Ø²Ù…Ù†Ø¯ Ù¾ÛŒÚ¯ÛŒØ±ÛŒ</small></article>
+        </div>
+        <div class="dashboard-grid"><article class="panel glass"><div class="panel-head"><div><span class="eyebrow">AI INFRASTRUCTURE</span><h3>ÙˆØ¶Ø¹ÛŒØª ProviderÙ‡Ø§</h3></div><button class="text-btn" data-goto="providers">Ù…Ø¯ÛŒØ±ÛŒØª Ø³Ø±ÙˆÛŒØ³â€ŒÙ‡Ø§ â†</button></div><div id="overviewProviders" class="provider-mini-list"></div></article>
+          <article class="panel glass"><div class="panel-head"><div><span class="eyebrow">ACTIVITY</span><h3>Ù…ØµØ±Ù Ø³Ø±ÙˆÛŒØ³â€ŒÙ‡Ø§</h3></div></div><div id="providerBars" class="bars"></div><p class="muted small">ØªØ¹Ø¯Ø§Ø¯ Ø¯Ø±Ø®ÙˆØ§Ø³Øªâ€ŒÙ‡Ø§ÛŒ Ø«Ø¨Øªâ€ŒØ´Ø¯Ù‡ Ø¯Ø± Ø¯ÛŒØªØ§Ø¨ÛŒØ³</p></article></div>
+      </section>
+
+      <section class="page" id="page-providers"><div class="section-intro"><span class="eyebrow">MODEL ROUTING / PRIORITY ORDER</span><h2>Ù…ÙˆØªÙˆØ±Ù‡Ø§ÛŒ Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ</h2><p>ØªØ±ØªÛŒØ¨ Ù¾ÛŒØ´â€ŒÙØ±Ø¶: Gemini â† Groq â† Cloudflare. Ù‡Ø± Ø³Ø±ÙˆÛŒØ³ ÙÙ‚Ø· Ø¨Ø§ Ø§Ù‚Ø¯Ø§Ù… ØµØ±ÛŒØ­ Ù…Ø¯ÛŒØ± ÙØ¹Ø§Ù„ Ù…ÛŒâ€ŒØ´ÙˆØ¯.</p></div><div id="providerCards" class="provider-grid"></div><div class="callout glass"><b>Ø§Ù…Ù†ÛŒØª Ú©Ù„ÛŒØ¯Ù‡Ø§</b><p>Ú©Ù„ÛŒØ¯ API ÙÙ‚Ø· Ø§Ø² ÙØ§ÛŒÙ„ ØªÙ†Ø¸ÛŒÙ…Ø§Øª Ø³Ø±ÙˆØ± Ø®ÙˆØ§Ù†Ø¯Ù‡ Ù…ÛŒâ€ŒØ´ÙˆØ¯. Ø§ÛŒÙ† Ù¾Ù†Ù„ Ù…Ù‚Ø¯Ø§Ø± Ú©Ù„ÛŒØ¯Ù‡Ø§ Ø±Ø§ Ø¯Ø±ÛŒØ§ÙØª ÛŒØ§ Ù†Ù…Ø§ÛŒØ´ Ù†Ù…ÛŒâ€ŒØ¯Ù‡Ø¯.</p></div></section>
+
+      <section class="page" id="page-users"><div class="section-intro"><span class="eyebrow">ACCOUNT DIRECTORY</span><h2>Ù…Ø¯ÛŒØ±ÛŒØª Ú©Ø§Ø±Ø¨Ø±Ø§Ù†</h2><p>Ø¬Ø³Øªâ€ŒÙˆØ¬ÙˆØŒ Ù…Ø´Ø§Ù‡Ø¯Ù‡ ÙˆØ¶Ø¹ÛŒØª Ùˆ Ù…Ø¯ÛŒØ±ÛŒØª Ø¯Ø³ØªØ±Ø³ÛŒ Ø­Ø³Ø§Ø¨â€ŒÙ‡Ø§.</p></div><div class="panel glass"><div class="table-toolbar"><input id="userSearch" class="search" placeholder="Ø¬Ø³Øªâ€ŒÙˆØ¬Ùˆ Ø¨Ø± Ø§Ø³Ø§Ø³ Ù†Ø§Ù…ØŒ Ø§ÛŒÙ…ÛŒÙ„ ÛŒØ§ Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ..."><button id="userSearchBtn" class="btn secondary">Ø¬Ø³Øªâ€ŒÙˆØ¬Ùˆ</button></div><div class="table-wrap"><table><thead><tr><th>Ú©Ø§Ø±Ø¨Ø±</th><th>Ø´Ù†Ø§Ø³Ù‡</th><th>Ù†Ù‚Ø´</th><th>ÙˆØ¶Ø¹ÛŒØª</th><th>ØªØ§Ø±ÛŒØ® Ø¹Ø¶ÙˆÛŒØª</th><th>Ø¹Ù…Ù„ÛŒØ§Øª</th></tr></thead><tbody id="usersTable"><tr><td colspan="6" class="empty-cell">Ø¯Ø± Ø­Ø§Ù„ Ø¯Ø±ÛŒØ§ÙØª Ø§Ø·Ù„Ø§Ø¹Ø§Øª...</td></tr></tbody></table></div><div id="usersMeta" class="table-meta"></div></div></section>
+
+      <section class="page" id="page-plans"><div class="section-intro"><span class="eyebrow">SUBSCRIPTION CONTROL</span><h2>Ø§Ø´ØªØ±Ø§Ú©â€ŒÙ‡Ø§ Ùˆ Ù¾Ù„Ù†â€ŒÙ‡Ø§</h2><p>Ù‚ÛŒÙ…ØªØŒ Ø³Ù‡Ù…ÛŒÙ‡ Ø±ÙˆØ²Ø§Ù†Ù‡ Ùˆ ÙˆØ¶Ø¹ÛŒØª Ø¹Ø±Ø¶Ù‡ Ù‡Ø± Ù¾Ù„Ù† Ø±Ø§ Ù…Ø¯ÛŒØ±ÛŒØª Ú©Ù†.</p></div><div class="plan-grid" id="plansGrid"></div></section>
+
+      <section class="page" id="page-tickets"><div class="section-intro"><span class="eyebrow">CUSTOMER CARE</span><h2>Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ùˆ ØªÛŒÚ©Øªâ€ŒÙ‡Ø§</h2><p>Ø¯Ø±Ø®ÙˆØ§Ø³Øªâ€ŒÙ‡Ø§ÛŒ Ú©Ø§Ø±Ø¨Ø±Ø§Ù† Ø±Ø§ Ø¨Ø±Ø±Ø³ÛŒ Ùˆ Ù¾Ø§Ø³Ø® Ø±Ø§ Ø«Ø¨Øª Ú©Ù†.</p></div><div id="ticketsList" class="ticket-list"></div></section>
+
+      <section class="page" id="page-usage"><div class="section-intro"><span class="eyebrow">USAGE ANALYTICS</span><h2>Ù…ØµØ±Ù Ùˆ Ú¯Ø²Ø§Ø±Ø´â€ŒÙ‡Ø§</h2><p>Ø±Ø¯ÛŒØ§Ø¨ÛŒ Ù…Ø¯Ù„ØŒ Ø³Ø±ÙˆÛŒØ³ Ùˆ ØªØ¹Ø¯Ø§Ø¯ ÙˆØ§Ø­Ø¯Ù‡Ø§ÛŒ Ù…ØµØ±Ùâ€ŒØ´Ø¯Ù‡.</p></div><div class="panel glass"><div class="table-toolbar"><span class="muted">Ø¢Ø®Ø±ÛŒÙ† ÛµÛ°Û° Ø¯Ø±Ø®ÙˆØ§Ø³Øª Ø«Ø¨Øªâ€ŒØ´Ø¯Ù‡</span><select id="usageDays" class="select"><option value="7">Û· Ø±ÙˆØ² Ø§Ø®ÛŒØ±</option><option value="30">Û³Û° Ø±ÙˆØ² Ø§Ø®ÛŒØ±</option><option value="90">Û¹Û° Ø±ÙˆØ² Ø§Ø®ÛŒØ±</option></select></div><div class="table-wrap"><table><thead><tr><th>Ú©Ø§Ø±Ø¨Ø±</th><th>Provider</th><th>Ù…Ø¯Ù„</th><th>ÙˆØ±ÙˆØ¯ÛŒ</th><th>Ø®Ø±ÙˆØ¬ÛŒ</th><th>Ø²Ù…Ø§Ù†</th></tr></thead><tbody id="usageTable"></tbody></table></div></div></section>
+      <footer class="footer"><span>AI NOVA CONTROL CENTER</span><span>Secure operations Â· v2.0</span></footer>
+    </main>
+  </div>
+  <div id="modal" class="modal hidden"><div class="modal-card glass"><button id="modalClose" class="modal-close">Ã—</button><div id="modalContent"></div></div></div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="js/admin.js"></script>
+</body></html>
+
+
+========== admin\js\admin.js ==========
+(() => {
+  'use strict';
+  const $ = (s, root = document) => root.querySelector(s);
+  const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+  const state = { token: sessionStorage.getItem('ainova-admin-token') || '', page: 'overview', usersPage: 1, providers: [] };
+  const labels = {overview:'Ù†Ù…Ø§ÛŒ Ú©Ù„ÛŒ',providers:'Ù…ÙˆØªÙˆØ±Ù‡Ø§ÛŒ Ù‡ÙˆØ´ Ù…ØµÙ†ÙˆØ¹ÛŒ',users:'Ú©Ø§Ø±Ø¨Ø±Ø§Ù†',plans:'Ø§Ø´ØªØ±Ø§Ú©â€ŒÙ‡Ø§ Ùˆ Ù¾Ù„Ù†â€ŒÙ‡Ø§',tickets:'Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ùˆ ØªÛŒÚ©Øªâ€ŒÙ‡Ø§',usage:'Ù…ØµØ±Ù Ùˆ Ú¯Ø²Ø§Ø±Ø´â€ŒÙ‡Ø§'};
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const number = value => new Intl.NumberFormat('fa-IR').format(Number(value || 0));
+  const date = value => value ? new Date(value).toLocaleString('fa-IR') : 'â€”';
+  const toast = message => { const el=$('#toast'); el.textContent=message; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'),2600); };
+  const notice = message => { const el=$('#notice'); el.textContent=message; el.classList.remove('hidden'); setTimeout(()=>el.classList.add('hidden'),3500); };
+  async function api(path, options={}) {
+    const headers = {'Content-Type':'application/json', ...(options.headers || {})};
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    const response = await fetch(path, {...options, headers});
+    const data = response.status === 204 ? {} : await response.json().catch(()=>({detail:'Ù¾Ø§Ø³Ø® Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø³Ø±ÙˆØ±'}));
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        if (path !== '/api/auth/login') logout(false);
+      }
+      throw new Error(data.detail || `HTTP ${response.status}`);
+    }
+    return data;
+  }
+  function showApp() { $('#loginScreen').classList.add('hidden'); $('#appShell').classList.remove('hidden'); $('#todayDate').textContent=new Date().toLocaleDateString('fa-IR'); loadPage('overview'); }
+  function logout(show=true) { state.token=''; sessionStorage.removeItem('ainova-admin-token'); $('#appShell').classList.add('hidden'); $('#loginScreen').classList.remove('hidden'); if(show) toast('Ø§Ø² Ø­Ø³Ø§Ø¨ Ù…Ø¯ÛŒØ±ÛŒØª Ø®Ø§Ø±Ø¬ Ø´Ø¯ÛŒ.'); }
+  $('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault(); $('#loginError').textContent='';
+    try { const data=await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:$('#email').value,password:$('#password').value})});
+      if (!data.user || data.user.role !== 'admin') throw new Error('Ø§ÛŒÙ† Ø­Ø³Ø§Ø¨ Ø¯Ø³ØªØ±Ø³ÛŒ Ù…Ø¯ÛŒØ± Ù†Ø¯Ø§Ø±Ø¯.');
+      state.token=data.access_token; sessionStorage.setItem('ainova-admin-token',state.token); $('#adminName').textContent=data.user.full_name || 'Ù…Ø¯ÛŒØ± Ø³ÛŒØ³ØªÙ…'; showApp();
+    } catch(err) { $('#loginError').textContent=err.message; }
+  });
+  $('#logoutBtn').addEventListener('click',()=>logout());
+  $('#refreshBtn').addEventListener('click',()=>loadPage(state.page,true));
+  $('#sideNav').addEventListener('click',e=>{const b=e.target.closest('[data-page]');if(b)loadPage(b.dataset.page);});
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-goto]');if(b)loadPage(b.dataset.goto);});
+  function activate(page){state.page=page;$$('.page').forEach(p=>p.classList.toggle('active',p.id===`page-${page}`));$$('.nav-item[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$('#pageTitle').textContent=labels[page]||'AI Nova';}
+  async function loadPage(page, refresh=false){activate(page);try{if(page==='overview')await loadOverview();if(page==='providers')await loadProviders();if(page==='users')await loadUsers();if(page==='plans')await loadPlans();if(page==='tickets')await loadTickets();if(page==='usage')await loadUsage();}catch(err){toast(err.message);}}
+  async function loadOverview(){const d=await api('/api/admin/overview');$('#statUsers').textContent=number(d.users);$('#statActive').textContent=number(d.active_users);$('#statRequests').textContent=number(d.requests_today);$('#statTickets').textContent=number(d.open_tickets);
+    const list=$('#overviewProviders');list.replaceChildren();(d.providers||[]).forEach(p=>{const row=document.createElement('div');row.className='provider-mini';row.innerHTML=`<span class="provider-logo">âœ§</span><span><b>${esc(p.label)}</b><small>${esc(p.model)}</small></span><span class="provider-state ${p.enabled&&p.configured?'on':''}">${p.ready?'ÙØ¹Ø§Ù„':(p.configured?'Ø¢Ù…Ø§Ø¯Ù‡ Â· Ø®Ø§Ù…ÙˆØ´':'Ù†ÛŒØ§Ø²Ù…Ù†Ø¯ ØªÙ†Ø¸ÛŒÙ…Ø§Øª')}</span>`;list.append(row);});
+    const bars=$('#providerBars');bars.replaceChildren();const values=d.usage_by_provider||[];const max=Math.max(1,...values.map(x=>x.count));['gemini','groq','cloudflare'].forEach(name=>{const v=values.find(x=>x.provider===name)?.count||0;const row=document.createElement('div');row.className='bar-row';row.innerHTML=`<span>${name}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/max*100)}%"></div></div><b>${number(v)}</b>`;bars.append(row);});}
+  $('#providerCards').addEventListener('click',providerAction);
+  async function loadProviders(){const d=await api('/api/admin/providers');state.providers=d.items||[];const root=$('#providerCards');root.replaceChildren();state.providers.forEach(p=>{const card=document.createElement('article');card.className='provider-card glass';card.innerHTML=`<div class="provider-card-head"><span class="provider-logo">âœ§</span><span><h3>${esc(p.label)}</h3><span class="model-label">${esc(p.provider)}</span></span><span class="priority">Ø§ÙˆÙ„ÙˆÛŒØª ${number(p.priority)}</span></div><div class="provider-status"><span>ÙˆØ¶Ø¹ÛŒØª ÙØ¹Ø§Ù„â€ŒØ³Ø§Ø²ÛŒ</span><button class="switch ${p.enabled?'on':''}" data-provider-switch="${esc(p.provider)}" aria-label="ØªØºÛŒÛŒØ± ÙˆØ¶Ø¹ÛŒØª ${esc(p.label)}"><span></span></button></div><div class="field-label">Ù…Ø¯Ù„ Ø§Ù†ØªØ®Ø§Ø¨ÛŒ</div><input class="field" data-model="${esc(p.provider)}" value="${esc(p.model)}" maxlength="160"><div class="provider-status"><span>Ú©Ù„ÛŒØ¯ Ùˆ ØªÙ†Ø¸ÛŒÙ…Ø§Øª Ø³Ø±ÙˆØ±</span><span class="status-badge ${p.configured?'':'off'}">${p.configured?'ØªÙ†Ø¸ÛŒÙ…Ø§Øª Ú©Ø§Ù…Ù„':'Ù†ÛŒØ§Ø²Ù…Ù†Ø¯ ØªÙ†Ø¸ÛŒÙ…Ø§Øª'}</span></div><button class="btn secondary full" data-save-provider="${esc(p.provider)}">Ø°Ø®ÛŒØ±Ù‡ ØªÙ†Ø¸ÛŒÙ…Ø§Øª</button>`;root.append(card);});
+  }
+  async function providerAction(e){const toggle=e.target.closest('[data-provider-switch]');const save=e.target.closest('[data-save-provider]');if(!toggle&&!save)return;const name=(toggle||save).dataset.providerSwitch||(toggle||save).dataset.saveProvider;const p=state.providers.find(x=>x.provider===name);if(!p)return;const enabled=toggle?!p.enabled:p.enabled;const model=$(`[data-model="${name}"]`).value.trim();if(toggle&&enabled&&!p.configured){toast('Ø§Ø¨ØªØ¯Ø§ Ú©Ù„ÛŒØ¯ Ùˆ ØªÙ†Ø¸ÛŒÙ…Ø§Øª Ø§ÛŒÙ† Provider Ø±Ø§ Ø¯Ø± backend/.env ØªÚ©Ù…ÛŒÙ„ Ú©Ù†.');return;}
+    try{await api(`/api/admin/providers/${name}`,{method:'PUT',body:JSON.stringify({enabled,model})});toast('ØªÙ†Ø¸ÛŒÙ…Ø§Øª Provider Ø°Ø®ÛŒØ±Ù‡ Ø´Ø¯.');await loadProviders();}catch(err){toast(err.message);}}
+  $('#userSearchBtn').addEventListener('click',()=>loadUsers());$('#userSearch').addEventListener('keydown',e=>{if(e.key==='Enter')loadUsers();});
+  async function loadUsers(){const q=encodeURIComponent($('#userSearch').value.trim());const d=await api(`/api/admin/users?q=${q}&page=${state.usersPage}&limit=30`);const root=$('#usersTable');root.replaceChildren();if(!d.items.length){root.innerHTML='<tr><td colspan="6" class="empty-cell">Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù¾ÛŒØ¯Ø§ Ù†Ø´Ø¯.</td></tr>';return;}d.items.forEach(u=>{const tr=document.createElement('tr');tr.innerHTML=`<td><b>${esc(u.name||'Ø¨Ø¯ÙˆÙ† Ù†Ø§Ù…')}</b><br><small>${esc(u.email||u.username||'â€”')}</small></td><td>#${number(u.id)}${u.telegram_id?`<br><small>TG: ${number(u.telegram_id)}</small>`:''}</td><td>${esc(u.role)}</td><td><span class="status-badge ${u.status==='active'?'':'off'}">${u.status==='active'?'ÙØ¹Ø§Ù„':'ØªØ¹Ù„ÛŒÙ‚â€ŒØ´Ø¯Ù‡'}</span></td><td>${date(u.created_at)}</td><td>${u.role==='admin'?'â€”':`<button class="action-btn ${u.status==='active'?'danger':''}" data-user-status="${u.id}" data-next="${u.status==='active'?'suspended':'active'}">${u.status==='active'?'ØªØ¹Ù„ÛŒÙ‚':'ÙØ¹Ø§Ù„â€ŒØ³Ø§Ø²ÛŒ'}</button>`}</td>`;root.append(tr);});$('#usersMeta').textContent=`${number(d.total)} Ú©Ø§Ø±Ø¨Ø± Â· ØµÙØ­Ù‡ ${number(d.page)}`;}
+  $('#usersTable').addEventListener('click',async e=>{const b=e.target.closest('[data-user-status]');if(!b)return;const next=b.dataset.next;if(!confirm(next==='suspended'?'Ø§ÛŒÙ† Ú©Ø§Ø±Ø¨Ø± ØªØ¹Ù„ÛŒÙ‚ Ø´ÙˆØ¯ØŸ':'Ø¯Ø³ØªØ±Ø³ÛŒ Ø§ÛŒÙ† Ú©Ø§Ø±Ø¨Ø± ÙØ¹Ø§Ù„ Ø´ÙˆØ¯ØŸ'))return;try{await api(`/api/admin/users/${b.dataset.userStatus}/status`,{method:'PATCH',body:JSON.stringify({status:next})});toast('ÙˆØ¶Ø¹ÛŒØª Ú©Ø§Ø±Ø¨Ø± ØªØºÛŒÛŒØ± Ú©Ø±Ø¯.');loadUsers();}catch(err){toast(err.message);}});
+  async function loadPlans(){const d=await api('/api/admin/plans');const root=$('#plansGrid');root.replaceChildren();d.items.forEach(p=>{const card=document.createElement('article');card.className='plan-card glass';card.innerHTML=`<span class="eyebrow">${esc(p.code)}</span><h3>${esc(p.name)}</h3><div class="plan-price">${number(p.price_toman)} <small>ØªÙˆÙ…Ø§Ù†</small></div><p>${esc(p.description)}</p><label class="field-label">Ù‚ÛŒÙ…Øª (ØªÙˆÙ…Ø§Ù†)</label><input class="field" type="number" min="0" data-plan-price="${p.id}" value="${p.price_toman}"><label class="field-label">Ø³Ù‡Ù…ÛŒÙ‡ Ø±ÙˆØ²Ø§Ù†Ù‡</label><input class="field" type="number" min="0" data-plan-limit="${p.id}" value="${p.daily_message_limit}"><label class="field-label">Ø¹Ù†ÙˆØ§Ù† Ù¾Ù„Ù†</label><input class="field" data-plan-name="${p.id}" value="${esc(p.name)}"><label class="field-label">ØªÙˆØ¶ÛŒØ­Ø§Øª</label><input class="field" data-plan-desc="${p.id}" value="${esc(p.description)}"><label class="field-label"><input type="checkbox" data-plan-active="${p.id}" ${p.is_active?'checked':''}> ÙØ¹Ø§Ù„ Ø¨Ø§Ø´Ø¯</label><button class="btn secondary full" data-save-plan="${p.id}">Ø°Ø®ÛŒØ±Ù‡ Ù¾Ù„Ù†</button>`;root.append(card);});}
+  $('#plansGrid').addEventListener('click',async e=>{const b=e.target.closest('[data-save-plan]');if(!b)return;const id=b.dataset.savePlan;const payload={name:$(`[data-plan-name="${id}"]`).value,description:$(`[data-plan-desc="${id}"]`).value,price_toman:Number($(`[data-plan-price="${id}"]`).value),daily_message_limit:Number($(`[data-plan-limit="${id}"]`).value),is_active:$(`[data-plan-active="${id}"]`).checked};try{await api(`/api/admin/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)});toast('Ù¾Ù„Ù† Ø°Ø®ÛŒØ±Ù‡ Ø´Ø¯.');loadPlans();}catch(err){toast(err.message);}});
+  async function loadTickets(){const d=await api('/api/admin/tickets');const root=$('#ticketsList');root.replaceChildren();if(!d.items.length){root.innerHTML='<div class="panel glass muted">Ù‡Ù†ÙˆØ² ØªÛŒÚ©ØªÛŒ Ø«Ø¨Øª Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª.</div>';return;}d.items.forEach(t=>{const card=document.createElement('article');card.className='ticket-card glass';card.innerHTML=`<div class="ticket-top"><b>ØªÛŒÚ©Øª #${number(t.id)} Â· ${esc(t.user)}</b><span class="status-badge ${t.status==='closed'?'off':''}">${esc(t.status)}</span></div><p>${esc(t.message)}</p><small class="muted">${date(t.created_at)}</small><textarea class="field" data-ticket-reply="${t.id}" placeholder="Ù¾Ø§Ø³Ø® Ù…Ø¯ÛŒØ±...">${esc(t.admin_reply)}</textarea><div class="ticket-actions"><select class="select" data-ticket-status="${t.id}"><option value="open" ${t.status==='open'?'selected':''}>Ø¨Ø§Ø²</option><option value="in_progress" ${t.status==='in_progress'?'selected':''}>Ø¯Ø± Ø­Ø§Ù„ Ø¨Ø±Ø±Ø³ÛŒ</option><option value="closed" ${t.status==='closed'?'selected':''}>Ø¨Ø³ØªÙ‡</option></select><button class="btn secondary" data-save-ticket="${t.id}">Ø«Ø¨Øª Ù¾Ø§Ø³Ø® Ùˆ ÙˆØ¶Ø¹ÛŒØª</button></div>`;root.append(card);});}
+  $('#ticketsList').addEventListener('click',async e=>{const b=e.target.closest('[data-save-ticket]');if(!b)return;const id=b.dataset.saveTicket;try{await api(`/api/admin/tickets/${id}`,{method:'PATCH',body:JSON.stringify({status:$(`[data-ticket-status="${id}"]`).value,admin_reply:$(`[data-ticket-reply="${id}"]`).value})});toast('ØªÛŒÚ©Øª Ø¨Ø±ÙˆØ²Ø±Ø³Ø§Ù†ÛŒ Ø´Ø¯.');loadTickets();}catch(err){toast(err.message);}});
+  $('#usageDays').addEventListener('change',loadUsage);
+  async function loadUsage(){const d=await api(`/api/admin/usage?days=${$('#usageDays').value}`);const root=$('#usageTable');root.replaceChildren();if(!d.items.length){root.innerHTML='<tr><td colspan="6" class="empty-cell">Ø¯Ø± Ø§ÛŒÙ† Ø¨Ø§Ø²Ù‡ Ú¯Ø²Ø§Ø±Ø´ÛŒ ÙˆØ¬ÙˆØ¯ Ù†Ø¯Ø§Ø±Ø¯.</td></tr>';return;}d.items.forEach(r=>{const tr=document.createElement('tr');tr.innerHTML=`<td>${esc(r.user)}</td><td>${esc(r.provider)}</td><td>${esc(r.model)}</td><td>${number(r.input_units)}</td><td>${number(r.output_units)}</td><td>${date(r.created_at)}</td>`;root.append(tr);});}
+  $('#modalClose').addEventListener('click',()=>$('#modal').classList.add('hidden'));
+  if(state.token)showApp();
+})();
+
+
+========== admin\css\admin.css ==========
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap');
+:root{--bg:#070b16;--surface:rgba(16,25,45,.76);--surface2:#111d34;--line:rgba(151,190,230,.12);--text:#edf7ff;--muted:#8fa4bd;--cyan:#24d9ed;--blue:#4d8dff;--green:#4de0ae;--purple:#b18cff;--amber:#ffbd69;--danger:#ff7188;--shadow:0 22px 80px rgba(0,0,0,.32)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 80% 0%,#112448 0,transparent 38%),radial-gradient(ellipse at 0% 100%,#0d3040 0,transparent 34%),var(--bg);color:var(--text);font-family:Vazirmatn,Segoe UI,sans-serif}button,input,select,textarea{font:inherit}button{cursor:pointer}.ambient{position:fixed;width:420px;height:420px;border-radius:50%;filter:blur(110px);opacity:.12;pointer-events:none;z-index:-1}.ambient-a{background:#0bd9e7;top:-170px;right:12%}.ambient-b{background:#6c57ff;bottom:-220px;left:5%}.glass{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);backdrop-filter:blur(22px)}.hidden{display:none!important}.muted{color:var(--muted)}.small{font-size:11px}.eyebrow{font-size:10px;letter-spacing:2px;color:var(--cyan);font-weight:800}.login-wrap{min-height:100vh;display:grid;place-items:center;padding:25px}.login-card{width:min(100%,420px);border-radius:28px;padding:38px}.brand-mark{width:64px;height:64px;border-radius:20px;display:grid;place-items:center;color:var(--cyan);font-size:42px;background:linear-gradient(145deg,rgba(36,217,237,.18),rgba(77,141,255,.06));border:1px solid rgba(36,217,237,.35);box-shadow:0 0 45px rgba(36,217,237,.12);margin-bottom:25px}.login-card h1{font-size:25px;margin:8px 0}.login-card form{display:grid;gap:10px;margin-top:26px}.login-card label{font-size:12px;color:var(--muted);margin-top:7px}.login-card input,.search,.select,.field{width:100%;background:rgba(4,10,22,.72);border:1px solid var(--line);border-radius:12px;padding:13px 14px;color:var(--text);outline:none}.login-card input:focus,.search:focus,.field:focus{border-color:rgba(36,217,237,.65);box-shadow:0 0 0 3px rgba(36,217,237,.08)}.btn{border:1px solid var(--line);border-radius:12px;padding:11px 17px;color:var(--text);font-weight:700}.btn.primary{background:linear-gradient(120deg,#0e9db8,#386fe3);border-color:transparent;box-shadow:0 10px 30px rgba(15,155,197,.22)}.btn.secondary{background:rgba(255,255,255,.04)}.btn.full{width:100%;margin-top:12px;min-height:48px}.error{color:var(--danger);font-size:12px;min-height:18px}.back-link{display:block;color:var(--muted);text-decoration:none;font-size:12px;margin-top:20px}.app-shell{min-height:100vh;display:grid;grid-template-columns:260px minmax(0,1fr);gap:22px;padding:20px}.sidebar{position:sticky;top:20px;height:calc(100vh - 40px);border-radius:24px;padding:22px 16px;display:flex;flex-direction:column}.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--text);padding:4px 10px 25px}.brand-icon{font-size:36px;color:var(--cyan);filter:drop-shadow(0 0 12px rgba(36,217,237,.4))}.brand b{display:block;font-size:15px;letter-spacing:2px}.brand small{display:block;font-size:8px;letter-spacing:2px;color:var(--muted)}.admin-profile{display:flex;align-items:center;gap:10px;padding:14px 10px;margin-bottom:18px;border-block:1px solid var(--line)}.avatar{width:38px;height:38px;border-radius:13px;background:linear-gradient(145deg,#27cde0,#526fff);display:grid;place-items:center;color:#06101d;font-weight:900}.admin-profile b,.admin-profile small{display:block}.admin-profile b{font-size:12px}.admin-profile small{font-size:10px;color:var(--muted)}.online-dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green);margin-inline-start:auto}.side-nav{display:grid;gap:6px}.nav-item{width:100%;display:flex;align-items:center;gap:12px;border:0;background:transparent;color:var(--muted);text-decoration:none;text-align:right;padding:12px 13px;border-radius:12px;font-size:12px;transition:.2s}.nav-item i{font-style:normal;font-size:17px;width:20px;text-align:center}.nav-item:hover,.nav-item.active{color:var(--text);background:linear-gradient(90deg,rgba(36,217,237,.13),rgba(77,141,255,.08));box-shadow:inset -2px 0 var(--cyan)}.sidebar-bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:14px}.logout{color:#ff91a3}.main-area{min-width:0;padding:10px 10px 0}.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px}.topbar h1{font-size:25px;margin:2px 0}.top-actions{display:flex;align-items:center;gap:12px}.system-pill,.date-chip{padding:8px 12px;border:1px solid var(--line);border-radius:30px;color:var(--muted);font-size:10px}.system-pill{display:flex;align-items:center;gap:8px}.system-pill .online-dot{margin:0}.icon-btn{width:38px;height:38px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--cyan);font-size:20px}.page{display:none;animation:fade .35s ease}.page.active{display:block}@keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.hero-panel{min-height:190px;border-radius:24px;padding:28px 34px;display:flex;align-items:center;justify-content:space-between;overflow:hidden;position:relative;background:linear-gradient(115deg,rgba(18,62,91,.8),rgba(23,32,69,.78) 56%,rgba(24,29,59,.8))}.hero-panel h2{font-size:25px;margin:8px 0}.hero-panel p{color:#b3c6d8;font-size:12px}.hero-orb{width:145px;height:145px;border-radius:50%;display:grid;place-items:center;position:relative;transform-style:preserve-3d;background:radial-gradient(circle at 35% 30%,rgba(91,251,255,.65),rgba(26,126,174,.24) 32%,rgba(8,18,42,.5) 70%);border:1px solid rgba(94,234,255,.35);box-shadow:inset 0 0 30px rgba(38,211,239,.18),0 0 60px rgba(26,178,218,.18);animation:float 6s ease-in-out infinite}.hero-orb:before,.hero-orb:after{content:"";position:absolute;inset:-14px;border:1px solid rgba(53,219,239,.34);border-radius:50%;transform:rotateX(68deg) rotateZ(-24deg)}.hero-orb:after{inset:-25px;transform:rotateX(68deg) rotateZ(50deg);border-color:rgba(134,133,255,.3)}.hero-orb span{font-size:65px;color:#9bfaff;text-shadow:0 0 28px #29cfe4}.hero-orb i,.hero-orb b{position:absolute;width:8px;height:8px;background:var(--cyan);border-radius:50%;box-shadow:0 0 15px var(--cyan);top:4px;right:28px}.hero-orb b{top:auto;right:auto;bottom:0;left:26px;background:var(--purple)}@keyframes float{50%{transform:translateY(-8px) rotateY(8deg)}}.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:17px 0}.stat-card{padding:19px;border-radius:18px;min-height:145px;position:relative;overflow:hidden}.stat-card:after{content:"";position:absolute;width:100px;height:100px;border-radius:50%;background:currentColor;opacity:.035;filter:blur(3px);left:-30px;bottom:-40px}.stat-icon{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:rgba(255,255,255,.06);font-size:17px}.cyan{color:var(--cyan)}.green{color:var(--green)}.purple{color:var(--purple)}.amber{color:var(--amber)}.stat-label{display:block;color:var(--muted);font-size:11px;margin-top:13px}.stat-card strong{font-size:28px;display:block;line-height:1.4}.stat-card small{font-size:9px;color:var(--muted)}.dashboard-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:15px}.panel{border-radius:20px;padding:20px;min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.panel-head h3{font-size:16px;margin:4px 0}.text-btn{border:0;background:none;color:var(--cyan);font-size:10px}.provider-mini-list{display:grid;gap:10px}.provider-mini{display:flex;align-items:center;gap:10px;padding:11px;border:1px solid var(--line);border-radius:13px}.provider-logo{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:rgba(36,217,237,.1);color:var(--cyan);font-weight:900}.provider-mini b,.provider-mini small{display:block}.provider-mini b{font-size:11px}.provider-mini small{font-size:9px;color:var(--muted)}.provider-state{margin-inline-start:auto;font-size:9px;color:var(--muted)}.provider-state.on{color:var(--green)}.bars{display:grid;gap:15px;padding:12px 0}.bar-row{display:grid;grid-template-columns:85px 1fr 30px;gap:10px;align-items:center;font-size:10px}.bar-track{height:9px;border-radius:10px;background:rgba(255,255,255,.06);overflow:hidden}.bar-fill{height:100%;border-radius:10px;background:linear-gradient(90deg,#24d9ed,#5c83ff);min-width:2px}.section-intro{margin:8px 0 22px}.section-intro h2{font-size:24px;margin:5px 0}.section-intro p{font-size:12px;color:var(--muted);margin:5px 0}.provider-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.provider-card{border-radius:20px;padding:20px;position:relative;overflow:hidden}.provider-card:before{content:"";position:absolute;width:130px;height:130px;border-radius:50%;background:var(--cyan);filter:blur(70px);opacity:.07;top:-65px;left:-40px}.provider-card-head{display:flex;align-items:center;gap:12px}.provider-card-head .provider-logo{width:42px;height:42px;font-size:17px}.provider-card h3{margin:0;font-size:15px}.provider-card .model-label{font-size:10px;color:var(--muted);margin-top:3px}.priority{margin-inline-start:auto;color:var(--muted);font-size:10px}.provider-status{margin:18px 0 12px;display:flex;align-items:center;justify-content:space-between;font-size:11px}.switch{width:46px;height:25px;border-radius:30px;border:1px solid var(--line);background:#263247;padding:3px;display:flex;align-items:center;transition:.2s}.switch span{width:17px;height:17px;border-radius:50%;background:#9aa9bb;transition:.2s}.switch.on{background:rgba(33,212,157,.22);border-color:rgba(77,224,174,.45);justify-content:flex-end}.switch.on span{background:var(--green);box-shadow:0 0 10px rgba(77,224,174,.5)}.provider-card input{margin-top:10px}.field-label{display:block;font-size:10px;color:var(--muted);margin-top:12px}.callout{padding:16px 20px;border-radius:16px;margin-top:16px;border-color:rgba(255,189,105,.2)}.callout b{font-size:12px;color:var(--amber)}.callout p{font-size:11px;color:var(--muted);margin:5px 0 0}.table-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:15px}.search{max-width:440px;font-size:11px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;padding:13px 10px;border-bottom:1px solid var(--line);font-size:10px}th{color:var(--muted);font-weight:600}td{color:#dce9f5}.empty-cell{text-align:center;color:var(--muted);padding:30px}.table-meta{font-size:10px;color:var(--muted);padding-top:12px}.status-badge{display:inline-block;border-radius:30px;padding:4px 9px;font-size:9px;background:rgba(77,224,174,.1);color:var(--green)}.status-badge.off{background:rgba(255,113,136,.1);color:var(--danger)}.action-btn{border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.04);color:var(--text);padding:6px 9px;font-size:9px}.action-btn.danger{color:var(--danger)}.plan-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.plan-card{padding:20px;border-radius:18px}.plan-card h3{margin:5px 0;font-size:17px}.plan-price{font-size:22px;font-weight:800;color:var(--cyan)}.plan-card p{font-size:10px;color:var(--muted)}.plan-card .field{margin-top:9px}.ticket-list{display:grid;gap:12px}.ticket-card{padding:18px;border-radius:17px}.ticket-top{display:flex;justify-content:space-between;gap:10px}.ticket-top b{font-size:12px}.ticket-card p{font-size:11px;line-height:1.9;color:#c1d1e1;white-space:pre-wrap}.ticket-card textarea{min-height:75px;resize:vertical}.ticket-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.footer{display:flex;justify-content:space-between;padding:24px 4px;color:#667d97;font-size:9px}.notice{padding:12px 15px;border-radius:12px;background:rgba(77,224,174,.1);color:var(--green);font-size:11px;margin-bottom:14px}.modal{position:fixed;inset:0;background:rgba(1,5,14,.7);backdrop-filter:blur(10px);display:grid;place-items:center;padding:20px;z-index:20}.modal-card{width:min(100%,520px);border-radius:22px;padding:25px;position:relative}.modal-close{position:absolute;top:12px;left:14px;background:none;border:0;color:var(--muted);font-size:24px}.toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#14243b;border:1px solid var(--line);padding:12px 18px;border-radius:12px;font-size:11px;z-index:30;transition:.25s}.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1100px){.stat-grid{grid-template-columns:repeat(2,1fr)}.provider-grid,.plan-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:800px){.app-shell{grid-template-columns:1fr;padding:10px}.sidebar{position:relative;top:auto;height:auto;padding:12px;border-radius:18px}.brand{padding:3px 8px 12px}.admin-profile{display:none}.side-nav{display:flex;overflow:auto}.nav-item{white-space:nowrap;width:auto}.sidebar-bottom{display:flex;margin-top:8px;padding-top:8px}.main-area{padding:10px 2px}.topbar{align-items:flex-start}.system-pill{display:none}.dashboard-grid{grid-template-columns:1fr}.provider-grid,.plan-grid{grid-template-columns:1fr 1fr}}@media(max-width:520px){.stat-grid{grid-template-columns:1fr 1fr;gap:8px}.stat-card{padding:13px;min-height:130px}.stat-card strong{font-size:22px}.hero-panel{padding:20px}.hero-orb{width:85px;height:85px}.hero-orb span{font-size:42px}.hero-panel h2{font-size:18px}.provider-grid,.plan-grid{grid-template-columns:1fr}.topbar h1{font-size:20px}.date-chip{display:none}.table-toolbar{align-items:stretch;flex-direction:column}.search{max-width:none}}
+
+/* AI Nova Admin Branding */
+.brand-mark {
+    width: 100px;
+    height: 100px;
+    padding: 12px;
+    border-radius: 25px;
+    overflow: hidden;
+}
+
+.brand-mark img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.brand-logo-image {
+    width: 145px;
+    height: auto;
+    max-height: 48px;
+    object-fit: contain;
+    display: block;
+    filter: drop-shadow(0 0 12px rgba(36,217,237,.18));
+}
+
+.sidebar .brand {
+    gap: 10px;
+}
+
+@media(max-width:800px) {
+    .brand-logo-image {
+        width: 125px;
+        max-height: 42px;
+    }
+}

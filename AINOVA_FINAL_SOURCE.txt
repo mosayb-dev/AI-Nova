@@ -1,0 +1,730 @@
+
+========== FILE: backend\app\routers\bot.py ==========
+import secrets
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+
+from app.config import BOT_API_SECRET
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription
+from app.schemas import BotEnsureInput, BotTicketInput, BotChatInput
+from app.services.ai_engine import generate_answer, AIEngineError
+
+router = APIRouter(prefix="/api/bot/v1", tags=["Telegram Bot"])
+
+
+def verify_bot_secret(
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret")
+):
+    if not BOT_API_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Bot API authentication is not configured"
+        )
+
+    if not x_bot_secret or not secrets.compare_digest(
+        x_bot_secret, BOT_API_SECRET
+    ):
+        raise HTTPException(status_code=403, detail="Invalid bot credentials")
+
+
+@router.post("/users/ensure", dependencies=[Depends(verify_bot_secret)])
+def ensure_user(data: BotEnsureInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        user = User(
+            telegram_id=data.telegram_id,
+            username=data.username,
+            full_name=data.full_name.strip() or "Telegram User"
+        )
+        db.add(user)
+    else:
+        user.username = data.username
+        if data.full_name.strip():
+            user.full_name = data.full_name.strip()
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status
+    }
+
+
+@router.get(
+    "/users/{telegram_id}",
+    dependencies=[Depends(verify_bot_secret)]
+)
+def get_user(telegram_id: int, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == telegram_id)
+    )
+
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    subscription = db.scalar(select(Subscription).where(
+        Subscription.user_id == user.id, Subscription.status == "active"
+    ).order_by(Subscription.started_at.desc()))
+    plan = db.get(Plan, subscription.plan_id) if subscription else None
+    if plan is None:
+        plan = db.scalar(select(Plan).where(Plan.code == "free", Plan.is_active.is_(True)))
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    used = db.scalar(select(func.count(UsageRecord.id)).where(
+        UsageRecord.user_id == user.id, UsageRecord.created_at >= today,
+        UsageRecord.modality == "text"
+    )) or 0
+    limit = int(plan.daily_message_limit or 50) if plan else 50
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status,
+        "subscription_name": plan.name if plan else "رایگان",
+        "credits": max(0, limit - used),
+        "daily_limit": limit,
+        "used_today": used
+    }
+
+
+@router.get("/plans", dependencies=[Depends(verify_bot_secret)])
+def get_plans(db: Session = Depends(get_db)):
+    plans = db.scalars(
+        select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.price_toman)
+    ).all()
+
+    return {
+        "plans": [
+            {
+                "id": plan.id,
+                "code": plan.code,
+                "name": plan.name,
+                "description": plan.description,
+                "price_toman": plan.price_toman,
+                "daily_message_limit": plan.daily_message_limit
+            }
+            for plan in plans
+        ]
+    }
+
+
+@router.post("/tickets", status_code=201, dependencies=[Depends(verify_bot_secret)])
+def create_ticket(data: BotTicketInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    ticket = Ticket(
+        user_id=user.id,
+        message=data.message.strip()
+    )
+    db.add(ticket)
+    db.commit()
+    db.refresh(ticket)
+
+    return {
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "message": "Ticket created successfully"
+    }
+
+
+@router.post("/chat", dependencies=[Depends(verify_bot_secret)])
+async def chat(data: BotChatInput, db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="User is not active")
+
+    # Use UTC without tzinfo for compatibility with SQLite DateTime columns.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    subscription = db.scalar(
+        select(Subscription)
+        .where(
+            Subscription.user_id == user.id,
+            Subscription.status == "active"
+        )
+        .order_by(Subscription.started_at.desc())
+    )
+
+    plan = None
+    if subscription is not None:
+        plan = db.get(Plan, subscription.plan_id)
+
+    if plan is None:
+        plan = db.scalar(
+            select(Plan).where(
+                Plan.code == "free",
+                Plan.is_active.is_(True)
+            )
+        )
+
+    daily_limit = int(plan.daily_message_limit or 50) if plan else 50
+
+    used_today = db.scalar(
+        select(func.count(UsageRecord.id)).where(
+            UsageRecord.user_id == user.id,
+            UsageRecord.created_at >= day_start,
+            UsageRecord.modality == "text"
+        )
+    ) or 0
+
+    if used_today >= daily_limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily message limit reached"
+        )
+
+    try:
+        result = await generate_answer(data.message, db=db)
+    except AIEngineError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+
+    record = UsageRecord(
+        user_id=user.id,
+        provider=result.provider,
+        model=result.model,
+        modality="text",
+        input_units=result.input_units,
+        output_units=result.output_units,
+    )
+
+    db.add(record)
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save AI usage"
+        ) from exc
+
+    return {
+        "answer": result.answer,
+        "provider": result.provider,
+        "model": result.model,
+        "usage": {
+            "input_units": result.input_units,
+            "output_units": result.output_units,
+            "daily_used": used_today + 1,
+            "daily_limit": daily_limit,
+        },
+    }
+
+
+========== FILE: backend\app\routers\admin.py ==========
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select, func, desc
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription, ProviderSetting
+from app.routers.auth import current_user
+from app.services.ai_engine import provider_catalog
+
+router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+def admin_user(user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return user
+
+
+class UserStatusInput(BaseModel):
+    status: str = Field(pattern="^(active|suspended)$")
+
+class PlanInput(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    price_toman: int = Field(ge=0, le=2_000_000_000)
+    daily_message_limit: int = Field(ge=0, le=1_000_000)
+    is_active: bool = True
+
+class ProviderInput(BaseModel):
+    enabled: bool
+    model: str = Field(default="", max_length=160)
+
+class TicketInput(BaseModel):
+    status: str = Field(pattern="^(open|in_progress|closed)$")
+    admin_reply: str = Field(default="", max_length=5000)
+
+
+@router.get("/overview")
+def overview(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    total_users = db.scalar(select(func.count(User.id))) or 0
+    active_users = db.scalar(select(func.count(User.id)).where(User.status == "active")) or 0
+    today_users = db.scalar(select(func.count(User.id)).where(User.created_at >= today)) or 0
+    today_requests = db.scalar(select(func.count(UsageRecord.id)).where(UsageRecord.created_at >= today)) or 0
+    total_requests = db.scalar(select(func.count(UsageRecord.id))) or 0
+    open_tickets = db.scalar(select(func.count(Ticket.id)).where(Ticket.status != "closed")) or 0
+    providers = provider_catalog(db)
+    usage = db.execute(select(UsageRecord.provider, func.count(UsageRecord.id)).group_by(UsageRecord.provider)).all()
+    return {"users": total_users, "active_users": active_users, "new_users_today": today_users,
+            "requests_today": today_requests, "requests_total": total_requests,
+            "open_tickets": open_tickets, "providers": providers,
+            "usage_by_provider": [{"provider": p, "count": n} for p, n in usage]}
+
+
+@router.get("/users")
+def users(_: User = Depends(admin_user), db: Session = Depends(get_db), q: str = "", page: int = Query(1, ge=1), limit: int = Query(25, ge=1, le=100)):
+    stmt = select(User).order_by(desc(User.created_at))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where((User.email.ilike(term)) | (User.full_name.ilike(term)) | (User.username.ilike(term)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.offset((page - 1) * limit).limit(limit)).all()
+    return {"total": total, "page": page, "items": [{"id": u.id, "name": u.full_name, "email": u.email,
+            "username": u.username, "telegram_id": u.telegram_id, "status": u.status, "role": u.role,
+            "created_at": u.created_at.isoformat() if u.created_at else None} for u in rows]}
+
+
+@router.patch("/users/{user_id}/status")
+def set_user_status(user_id: int, data: UserStatusInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    if user.role == "admin":
+        raise HTTPException(400, "Admin accounts cannot be suspended here")
+    user.status = data.status
+    db.commit()
+    return {"ok": True, "user_id": user.id, "status": user.status}
+
+
+@router.get("/plans")
+def plans(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Plan).order_by(Plan.price_toman)).all()
+    return {"items": [{"id": p.id, "code": p.code, "name": p.name, "description": p.description,
+        "price_toman": p.price_toman, "daily_message_limit": p.daily_message_limit, "is_active": p.is_active} for p in rows]}
+
+
+@router.patch("/plans/{plan_id}")
+def update_plan(plan_id: int, data: PlanInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    plan = db.get(Plan, plan_id)
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    for key, value in data.model_dump().items():
+        setattr(plan, key, value)
+    db.commit()
+    return {"ok": True, "id": plan.id}
+
+
+@router.get("/providers")
+def providers(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    return {"items": provider_catalog(db)}
+
+
+@router.put("/providers/{provider}")
+def update_provider(provider: str, data: ProviderInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    if provider not in {"gemini", "groq", "cloudflare"}:
+        raise HTTPException(404, "Unknown provider")
+    row = db.scalar(select(ProviderSetting).where(ProviderSetting.provider == provider))
+    if row is None:
+        row = ProviderSetting(provider=provider, enabled=False, model="")
+        db.add(row)
+    row.enabled = data.enabled
+    row.model = data.model.strip()
+    row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "provider": provider, "enabled": row.enabled}
+
+
+@router.get("/usage")
+def usage(_: User = Depends(admin_user), db: Session = Depends(get_db), days: int = Query(7, ge=1, le=90)):
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = db.execute(select(UsageRecord, User).join(User, User.id == UsageRecord.user_id)
+        .where(UsageRecord.created_at >= since).order_by(desc(UsageRecord.created_at)).limit(500)).all()
+    return {"items": [{"id": r.id, "user": u.full_name or u.email or f"User #{u.id}", "provider": r.provider,
+        "model": r.model, "input_units": r.input_units, "output_units": r.output_units,
+        "created_at": r.created_at.isoformat() if r.created_at else None} for r, u in rows]}
+
+
+@router.get("/tickets")
+def tickets(_: User = Depends(admin_user), db: Session = Depends(get_db), status: str = ""):
+    stmt = select(Ticket, User).join(User, User.id == Ticket.user_id).order_by(desc(Ticket.created_at))
+    if status in {"open", "in_progress", "closed"}:
+        stmt = stmt.where(Ticket.status == status)
+    rows = db.execute(stmt.limit(300)).all()
+    return {"items": [{"id": t.id, "user": u.full_name or u.email or f"User #{u.id}", "message": t.message,
+        "status": t.status, "admin_reply": t.admin_reply or "", "created_at": t.created_at.isoformat() if t.created_at else None} for t, u in rows]}
+
+
+@router.patch("/tickets/{ticket_id}")
+def update_ticket(ticket_id: int, data: TicketInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, "Ticket not found")
+    ticket.status = data.status
+    ticket.admin_reply = data.admin_reply.strip() or None
+    ticket.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "id": ticket.id}
+
+
+========== FILE: telegram_bot\app\api_client.py ==========
+import httpx
+
+from app.config import API_BASE_URL, BOT_API_SECRET, REQUEST_TIMEOUT
+
+
+class NovaAPI:
+    def __init__(self):
+        self.base_url = API_BASE_URL
+        self.timeout = REQUEST_TIMEOUT
+
+    def headers(self):
+        headers = {"Accept": "application/json"}
+        if BOT_API_SECRET:
+            headers["X-Bot-Secret"] = BOT_API_SECRET
+        return headers
+
+    async def request(self, method: str, endpoint: str, **kwargs):
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=self.timeout,
+            headers=self.headers()
+        ) as client:
+            response = await client.request(method, endpoint, **kwargs)
+            response.raise_for_status()
+
+            if response.status_code == 204 or not response.content:
+                return {}
+
+            return response.json()
+
+    async def ensure_user(self, telegram_id: int, username: str | None, full_name: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/users/ensure",
+            json={
+                "telegram_id": telegram_id,
+                "username": username,
+                "full_name": full_name
+            }
+        )
+
+    async def get_account(self, telegram_id: int):
+        return await self.request("GET", f"/api/bot/v1/users/{telegram_id}")
+
+    async def get_plans(self):
+        return await self.request("GET", "/api/bot/v1/plans")
+
+    async def send_chat(self, telegram_id: int, message: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/chat",
+            json={"telegram_id": telegram_id, "message": message}
+        )
+
+    async def create_ticket(self, telegram_id: int, message: str):
+        return await self.request(
+            "POST",
+            "/api/bot/v1/tickets",
+            json={"telegram_id": telegram_id, "message": message}
+        )
+
+
+nova_api = NovaAPI()
+
+========== FILE: telegram_bot\app\keyboards.py ==========
+from aiogram.types import (
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardRemove,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    WebAppInfo,
+)
+
+from app.config import MINI_APP_URL
+
+
+def main_menu():
+    rows = [
+        [
+            InlineKeyboardButton(
+                text="💬 گفت‌وگو با هوش مصنوعی",
+                callback_data="ainova:chat",
+            )
+        ],
+    ]
+
+    if MINI_APP_URL.startswith("https://"):
+        rows.append([
+            InlineKeyboardButton(
+                text="✨ منوی شیشه‌ای AI Nova",
+                web_app=WebAppInfo(url=MINI_APP_URL),
+            )
+        ])
+
+    rows.extend([
+        [
+            InlineKeyboardButton(
+                text="👤 حساب کاربری",
+                callback_data="ainova:account",
+            ),
+            InlineKeyboardButton(
+                text="💎 اشتراک‌ها",
+                callback_data="ainova:plans",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🎫 پشتیبانی",
+                callback_data="ainova:support",
+            ),
+            InlineKeyboardButton(
+                text="ℹ️ راهنما",
+                callback_data="ainova:help",
+            ),
+        ],
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def cancel_menu():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="❌ لغو")],
+            [KeyboardButton(text="🏠 بازگشت به منو")],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="پیام خود را بنویسید...",
+    )
+
+
+def remove_reply_menu():
+    return ReplyKeyboardRemove()
+
+
+def channel_join_menu(channel_url: str):
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📢 عضویت در کانال",
+                    url=channel_url,
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✅ بررسی عضویت",
+                    callback_data="check_channel_membership",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏠 بازگشت به منو",
+                    callback_data="back_to_menu",
+                ),
+            ],
+        ],
+    )
+
+
+========== FILE: frontend\js\app.js ==========
+(() => {
+  'use strict';
+  const root=document.documentElement;
+  const $=s=>document.querySelector(s);
+  const themeToggle=$('#themeToggle'),languageToggle=$('#languageToggle'),menuToggle=$('#menuToggle'),navigation=$('#navigation'),toast=$('#toast');
+  const authOverlay=$('#authOverlay');
+  let token=sessionStorage.getItem('ainova-token')||'';
+  let conversationId=null,busy=false;
+  const stored=(k,f)=>{try{return localStorage.getItem(k)||f}catch{return f}};
+  const setStored=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+  function showToast(message){toast.textContent=message;toast.classList.add('show');setTimeout(()=>toast.classList.remove('show'),2800)}
+  function setTheme(theme){root.dataset.theme=theme;themeToggle.textContent=theme==='dark'?'☀':'☾';setStored('ainova-theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='dark'?'#080f20':'#f3f7fc')}
+  function setLanguage(language){const lang=language==='en'?'en':'fa';root.lang=lang;root.dir=lang==='fa'?'rtl':'ltr';languageToggle.textContent=lang==='fa'?'EN':'FA';document.querySelectorAll('[data-fa][data-en]').forEach(el=>el.textContent=el.dataset[lang]);document.querySelectorAll('[data-fa-placeholder][data-en-placeholder]').forEach(el=>el.placeholder=lang==='fa'?el.dataset.faPlaceholder:el.dataset.enPlaceholder);document.title=lang==='fa'?'AI Nova | هوش مصنوعی، فراتر از تصور':'AI Nova | Beyond Imagination';setStored('ainova-language',lang)}
+  async function api(path,options={}){const headers={'Content-Type':'application/json',...(options.headers||{})};if(token)headers.Authorization=`Bearer ${token}`;const res=await fetch(path,{...options,headers});const data=await res.json().catch(()=>({detail:'پاسخ سرور قابل خواندن نیست.'}));if(!res.ok)throw new Error(data.detail||`HTTP ${res.status}`);return data}
+  function openAuth(tab='login'){authOverlay.classList.add('open');authOverlay.setAttribute('aria-hidden','false');switchAuthTab(tab);$('#authMessage').textContent=''}
+  function closeAuth(){authOverlay.classList.remove('open');authOverlay.setAttribute('aria-hidden','true')}
+  function switchAuthTab(tab){document.querySelectorAll('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b.dataset.authTab===tab));$('#loginForm').classList.toggle('hidden',tab!=='login');$('#registerForm').classList.toggle('hidden',tab!=='register');$('#authTitle').textContent=tab==='login'?'ورود به حساب کاربری':'ساخت حساب AI Nova'}
+  function updateAccount(){const b=$('#accountButton');if(b)b.textContent=token?(root.lang==='fa'?'حساب من ✓':'My account ✓'):(root.lang==='fa'?'ورود / حساب':'Sign in')}
+  function addMessage(role,text,meta=''){const box=document.createElement('div');box.className=`chat-message ${role}`;const avatar=document.createElement('span');avatar.className='message-avatar';avatar.textContent=role==='user'?'●':'⚛';const bubble=document.createElement('div');bubble.className='bubble';const who=document.createElement('div');who.className='who';who.textContent=role==='user'?'شما':'AI Nova';const p=document.createElement('p');p.textContent=text;const m=document.createElement('div');m.className='meta';m.textContent=meta;bubble.append(who,p,m);box.append(avatar,bubble);$('#chatMessages').append(box);$('#chatMessages').scrollTop=$('#chatMessages').scrollHeight;return box}
+  function setBusy(value){busy=value;$('#chatInput').disabled=value;$('#chatForm button').disabled=value;$('#chatForm button').textContent=value?'…':'ارسال ↗'}
+  async function sendChat(message){if(busy)return;if(!token){openAuth('login');$('#authMessage').textContent='برای استفاده از گفت‌وگو ابتدا وارد حساب شو.';return}const text=message.trim();if(!text)return;addMessage('user',text);$('#chatInput').value='';setBusy(true);const pending=addMessage('assistant','در حال دریافت پاسخ از سرویس هوش مصنوعی…');try{const data=await api('/api/chat',{method:'POST',body:JSON.stringify({message:text,conversation_id:conversationId})});conversationId=data.conversation_id;pending.querySelector('.bubble p').textContent=data.answer;pending.querySelector('.meta').textContent=`${data.provider} · ${data.model} · مصرف امروز ${data.usage.daily_used}/${data.usage.daily_limit}`;}catch(err){pending.querySelector('.bubble p').textContent=err.message;pending.querySelector('.meta')?.remove();showToast(err.message)}finally{setBusy(false);$('#chatInput').focus()}}
+  setTheme(stored('ainova-theme','dark'));setLanguage(stored('ainova-language','fa'));updateAccount();
+  themeToggle.addEventListener('click',()=>setTheme(root.dataset.theme==='dark'?'light':'dark'));
+  languageToggle.addEventListener('click',()=>{setLanguage(root.lang==='fa'?'en':'fa');updateAccount()});
+  menuToggle.addEventListener('click',()=>{navigation.classList.toggle('open');menuToggle.setAttribute('aria-expanded',navigation.classList.contains('open')?'true':'false')});
+  navigation.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>navigation.classList.remove('open')));
+  $('#accountButton').addEventListener('click',()=>token?showToast('حساب کاربری شما وارد شده است.'):openAuth('login'));
+  $('#authClose').addEventListener('click',closeAuth);authOverlay.addEventListener('click',e=>{if(e.target===authOverlay)closeAuth()});
+  document.querySelectorAll('[data-auth-tab]').forEach(b=>b.addEventListener('click',()=>switchAuthTab(b.dataset.authTab)));
+  $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const msg=$('#authMessage');msg.textContent='';try{const d=await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:$('#loginEmail').value,password:$('#loginPassword').value})});token=d.access_token;sessionStorage.setItem('ainova-token',token);updateAccount();closeAuth();showToast('با موفقیت وارد شدی.');}catch(err){msg.textContent=err.message}});
+  const registerName=$('#registerName'),registerEmail=$('#registerEmail'),registerPassword=$('#registerPassword'),registerConfirm=$('#registerPasswordConfirm');
+  const emailPattern=/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;
+  const strongPassword=value=>value.length>=10&&/[a-z]/.test(value)&&/[A-Z]/.test(value)&&/\d/.test(value)&&/[^A-Za-z0-9]/.test(value);
+  function passwordStrength(value){let n=0;if(value.length>=10)n++;if(/[a-z]/.test(value)&&/[A-Z]/.test(value))n++;if(/\d/.test(value))n++;if(/[^A-Za-z0-9]/.test(value))n++;return n}
+  registerPassword.addEventListener('input',()=>{const n=passwordStrength(registerPassword.value);const bar=$('#passwordMeter span');bar.style.width=(n*25)+'%';bar.style.background=n<2?'#e46b78':n<4?'#e8b45d':'#36d6a0'});
+  [registerName,registerEmail,registerPassword].forEach((el,i,arr)=>{el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(el===registerName&&el.value.trim().length<2)return;if(el===registerEmail&&!emailPattern.test(el.value.trim()))return;if(el===registerPassword&&!strongPassword(el.value))return;(arr[i+1]||registerConfirm).focus()}})});
+  registerName.addEventListener('blur',()=>{if(registerName.value.trim().length>=2&&registerEmail.value.trim()==='')registerEmail.focus()});
+  registerEmail.addEventListener('blur',()=>{if(emailPattern.test(registerEmail.value.trim())&&registerPassword.value==='')registerPassword.focus()});
+  document.querySelectorAll('[data-toggle-password]').forEach(button=>button.addEventListener('click',()=>{const input=document.getElementById(button.dataset.togglePassword);const visible=input.type==='password';input.type=visible?'text':'password';button.textContent=visible?'◎':'◉';button.setAttribute('aria-label',visible?'مخفی‌کردن گذرواژه':'نمایش گذرواژه')}));
+  $('#registerForm').addEventListener('submit',async e=>{e.preventDefault();const msg=$('#authMessage');msg.textContent='';const name=registerName.value.trim(),email=registerEmail.value.trim();if(name.length<2){msg.textContent='نام و نام خانوادگی را کامل وارد کن.';registerName.focus();return}if(!emailPattern.test(email)){msg.textContent='ایمیل معتبر و کامل وارد کن.';registerEmail.focus();return}if(!strongPassword(registerPassword.value)){msg.textContent='گذرواژه باید حداقل ۱۰ نویسه و شامل حروف کوچک و بزرگ، عدد و نماد باشد.';registerPassword.focus();return}if(registerPassword.value!==registerConfirm.value){msg.textContent='تکرار گذرواژه با گذرواژه یکسان نیست.';registerConfirm.focus();return}try{const d=await api('/api/auth/register',{method:'POST',body:JSON.stringify({full_name:name,email,password:registerPassword.value})});token=d.access_token;sessionStorage.setItem('ainova-token',token);updateAccount();closeAuth();showToast('حساب کاربری ساخته شد.');}catch(err){msg.textContent=err.message}});
+  $('#chatForm').addEventListener('submit',e=>{e.preventDefault();sendChat($('#chatInput').value)});
+  $('#chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat($('#chatInput').value)}});
+  $('#year').textContent=new Date().getFullYear();
+  const visual=$('.hero-visual');if(visual&&!matchMedia('(prefers-reduced-motion: reduce)').matches){visual.addEventListener('pointermove',e=>{const r=visual.getBoundingClientRect();const x=(e.clientX-r.left)/r.width-.5;const y=(e.clientY-r.top)/r.height-.5;visual.style.transform=`rotateY(${x*7}deg) rotateX(${-y*6}deg)`});visual.addEventListener('pointerleave',()=>visual.style.transform='')}
+  fetch('/api/health').then(r=>r.json()).then(d=>{const status=$('.core-status span:last-child');if(status&&d.status==='ok')status.textContent=root.lang==='fa'?'هسته Backend متصل':'Backend core online'}).catch(()=>{});
+  // Scroll progress, reveal-on-scroll and in-page search
+  const progress=$('#scrollProgress');
+  const updateProgress=()=>{const max=document.documentElement.scrollHeight-innerHeight;const value=max>0?scrollY/max:0;if(progress)progress.style.transform=`scaleX(${value})`};
+  addEventListener('scroll',updateProgress,{passive:true});updateProgress();
+  const revealNodes=document.querySelectorAll('.section-heading,.feature-card,.journey-card,.article-card,.step-card,.support-card');
+  revealNodes.forEach(node=>node.classList.add('reveal'));
+  if('IntersectionObserver'in window){const observer=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){entry.target.classList.add('is-visible');observer.unobserve(entry.target)}}),{threshold:.12});revealNodes.forEach(node=>observer.observe(node))}else revealNodes.forEach(node=>node.classList.add('is-visible'));
+  const searchOverlay=$('#searchOverlay'),searchInput=$('#siteSearch'),searchResults=$('#searchResults');
+  function closeSearch(){searchOverlay?.classList.remove('open');searchOverlay?.setAttribute('aria-hidden','true')}
+  $('#searchToggle')?.addEventListener('click',()=>{searchOverlay.classList.add('open');searchOverlay.setAttribute('aria-hidden','false');setTimeout(()=>searchInput.focus(),80)});
+  $('#searchClose')?.addEventListener('click',closeSearch);searchOverlay?.addEventListener('click',e=>{if(e.target===searchOverlay)closeSearch()});
+  searchInput?.addEventListener('input',()=>{const q=searchInput.value.trim().toLocaleLowerCase();searchResults.replaceChildren();if(!q)return;const candidates=[...document.querySelectorAll('main h1,main h2,main h3,main p,main a')].filter(el=>el.textContent.trim().length>4);const found=candidates.filter(el=>el.textContent.toLocaleLowerCase().includes(q)).slice(0,8);found.forEach(el=>{const link=document.createElement('a');link.href=el.closest('section')?.id?`#${el.closest('section').id}`:'#home';link.textContent=el.textContent.trim().slice(0,100);link.addEventListener('click',closeSearch);searchResults.append(link)});if(!found.length){const empty=document.createElement('p');empty.textContent='نتیجه‌ای پیدا نشد.';empty.className='connection-label';searchResults.append(empty)}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSearch();closeAuth()}});
+    if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+})();
+
+
+========== FILE: admin\index.html ==========
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080d1a"><meta name="description" content="AI Nova Admin Control Center">
+  <title>مرکز مدیریت | AI Nova</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <section id="loginScreen" class="login-wrap">
+    <div class="login-card glass">
+      <div class="brand-mark"><img src="logo.svg" alt="AI Nova"></div><p class="eyebrow">AI NOVA / CONTROL CENTER</p>
+      <h1>ورود به مرکز مدیریت</h1><p class="muted">برای ادامه با حساب مدیر وارد شوید.</p>
+      <form id="loginForm">
+        <label for="email">ایمیل مدیر</label><input id="email" type="email" autocomplete="username" required placeholder="admin@example.com">
+        <label for="password">گذرواژه</label><input id="password" type="password" autocomplete="current-password" required minlength="10" placeholder="••••••••••••">
+        <button class="btn primary full" type="submit">ورود امن <span>↗</span></button>
+      </form><p id="loginError" class="error" role="alert"></p>
+      <a class="back-link" href="/">← بازگشت به سایت</a>
+    </div>
+  </section>
+
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar glass">
+      <a class="brand" href="#overview"><img class="brand-icon brand-logo-image" src="logo.svg" alt="AI Nova"><span><b>AI NOVA</b><small>ADMIN CONSOLE</small></span></a>
+      <div class="admin-profile"><div class="avatar">A</div><div><b id="adminName">مدیر سیستم</b><small>دسترسی مدیر کل</small></div><span class="online-dot"></span></div>
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-item active" data-page="overview"><i>◫</i> نمای کلی</button>
+        <button class="nav-item" data-page="providers"><i>✧</i> موتورهای هوش مصنوعی</button>
+        <button class="nav-item" data-page="imagegen"><i>▧</i> مدیریت تولید تصویر</button>
+        <button class="nav-item" data-page="users"><i>♙</i> کاربران</button>
+        <button class="nav-item" data-page="plans"><i>◇</i> اشتراک‌ها و پلن‌ها</button>
+        <button class="nav-item" data-page="tickets"><i>✉</i> پشتیبانی و تیکت‌ها</button>
+        <button class="nav-item" data-page="usage"><i>▥</i> مصرف و گزارش‌ها</button>
+      </nav>
+      <div class="sidebar-bottom"><a href="/" class="nav-item">↗ مشاهده سایت</a><button id="logoutBtn" class="nav-item logout">⇥ خروج امن</button></div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar"><div><p class="eyebrow">AI NOVA / OPERATIONS</p><h1 id="pageTitle">نمای کلی</h1></div><div class="top-actions"><span class="system-pill"><span class="online-dot"></span> هسته مدیریت فعال</span><button id="refreshBtn" class="icon-btn" title="بروزرسانی">↻</button><span class="date-chip" id="todayDate"></span></div></header>
+      <div id="notice" class="notice hidden" role="status"></div>
+
+      <section class="page active" id="page-overview">
+        <div class="hero-panel glass"><div><span class="eyebrow">COMMAND OVERVIEW</span><h2>کنترل هوشمند، از یک نقطه</h2><p>وضعیت کاربران، سرویس‌ها و عملکرد AI Nova را در لحظه مدیریت کن.</p></div><div class="hero-orb"><span>⚛</span><i></i><b></b></div></div>
+        <div class="stat-grid">
+          <article class="stat-card glass"><span class="stat-icon cyan">♙</span><span class="stat-label">کل کاربران</span><strong id="statUsers">—</strong><small>حساب‌های ثبت‌شده</small></article>
+          <article class="stat-card glass"><span class="stat-icon green">↗</span><span class="stat-label">کاربران فعال</span><strong id="statActive">—</strong><small>وضعیت فعال</small></article>
+          <article class="stat-card glass"><span class="stat-icon purple">✧</span><span class="stat-label">درخواست امروز</span><strong id="statRequests">—</strong><small>درخواست‌های AI</small></article>
+          <article class="stat-card glass"><span class="stat-icon amber">✉</span><span class="stat-label">تیکت‌های باز</span><strong id="statTickets">—</strong><small>نیازمند پیگیری</small></article>
+        </div>
+        <div class="dashboard-grid"><article class="panel glass"><div class="panel-head"><div><span class="eyebrow">AI INFRASTRUCTURE</span><h3>وضعیت Providerها</h3></div><button class="text-btn" data-goto="providers">مدیریت سرویس‌ها ←</button></div><div id="overviewProviders" class="provider-mini-list"></div></article>
+          <article class="panel glass"><div class="panel-head"><div><span class="eyebrow">ACTIVITY</span><h3>مصرف سرویس‌ها</h3></div></div><div id="providerBars" class="bars"></div><p class="muted small">تعداد درخواست‌های ثبت‌شده در دیتابیس</p></article></div>
+      </section>
+
+      <section class="page" id="page-providers"><div class="section-intro"><span class="eyebrow">MODEL ROUTING / PRIORITY ORDER</span><h2>موتورهای هوش مصنوعی</h2><p>ترتیب پیش‌فرض: Gemini ← Groq ← Cloudflare. هر سرویس فقط با اقدام صریح مدیر فعال می‌شود.</p></div><div id="providerCards" class="provider-grid"></div><div class="callout glass"><b>امنیت کلیدها</b><p>کلید API فقط از فایل تنظیمات سرور خوانده می‌شود. این پنل مقدار کلیدها را دریافت یا نمایش نمی‌دهد.</p></div></section>
+
+            <section class="page" id="page-imagegen">
+        <div class="section-intro">
+          <span class="eyebrow">BFL IMAGE GENERATION</span>
+          <h2>مدیریت تولید تصویر</h2>
+          <p>کنترل فعال‌سازی، سهمیه روزانه و گزارش درخواست‌های تولید تصویر.</p>
+        </div>
+        <div class="image-admin-grid">
+          <article class="panel glass image-control-panel">
+            <div class="panel-head">
+              <div><span class="eyebrow">FEATURE CONTROL</span><h3>تنظیمات سرویس</h3></div>
+              <span id="imageFeatureStatus" class="status-badge off">خاموش</span>
+            </div>
+            <label class="image-toggle-row">
+              <span><b>فعال‌سازی تولید تصویر</b><small>فعال‌سازی اجازه ارسال درخواست پولی به BFL را می‌دهد.</small></span>
+              <input id="imageEnabled" type="checkbox">
+            </label>
+            <label class="field-label" for="imageDailyLimit">سقف درخواست روزانه هر کاربر</label>
+            <input id="imageDailyLimit" class="field" type="number" min="1" max="500" value="5">
+            <button id="imageSettingsSave" class="btn secondary full">ذخیره تنظیمات</button>
+            <p class="muted small">کلید BFL فقط روی سرور نگهداری می‌شود.</p>
+          </article>
+          <article class="panel glass">
+            <span class="eyebrow">USAGE OVERVIEW</span>
+            <h3>گزارش کلی تولید تصویر</h3>
+            <div class="image-metrics">
+              <div><small>تصاویر موفق ثبت‌شده</small><strong id="imageTotalRequests">—</strong></div>
+              <div><small>هزینه گزارش‌شده BFL</small><strong id="imageTotalCost">—</strong></div>
+            </div>
+            <button id="imageUsageRefresh" class="btn secondary full">به‌روزرسانی گزارش</button>
+          </article>
+        </div>
+        <article class="panel glass image-usage-panel">
+          <div class="panel-head"><div><span class="eyebrow">RECENT ACTIVITY</span><h3>آخرین درخواست‌ها</h3></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>کاربر</th><th>شناسه درخواست</th><th>مدل</th><th>وضعیت</th><th>هزینه</th><th>زمان</th></tr></thead>
+              <tbody id="imageUsageTable"><tr><td colspan="6" class="empty-cell">در حال دریافت اطلاعات...</td></tr></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+<section class="page" id="page-users"><div class="section-intro"><span class="eyebrow">ACCOUNT DIRECTORY</span><h2>مدیریت کاربران</h2><p>جست‌وجو، مشاهده وضعیت و مدیریت دسترسی حساب‌ها.</p></div><div class="panel glass"><div class="table-toolbar"><input id="userSearch" class="search" placeholder="جست‌وجو بر اساس نام، ایمیل یا نام کاربری..."><button id="userSearchBtn" class="btn secondary">جست‌وجو</button></div><div class="table-wrap"><table><thead><tr><th>کاربر</th><th>شناسه</th><th>نقش</th><th>وضعیت</th><th>تاریخ عضویت</th><th>عملیات</th></tr></thead><tbody id="usersTable"><tr><td colspan="6" class="empty-cell">در حال دریافت اطلاعات...</td></tr></tbody></table></div><div id="usersMeta" class="table-meta"></div></div></section>
+
+      <section class="page" id="page-plans"><div class="section-intro"><span class="eyebrow">SUBSCRIPTION CONTROL</span><h2>اشتراک‌ها و پلن‌ها</h2><p>قیمت، سهمیه روزانه و وضعیت عرضه هر پلن را مدیریت کن.</p></div><div class="plan-grid" id="plansGrid"></div></section>
+
+      <section class="page" id="page-tickets"><div class="section-intro"><span class="eyebrow">CUSTOMER CARE</span><h2>پشتیبانی و تیکت‌ها</h2><p>درخواست‌های کاربران را بررسی و پاسخ را ثبت کن.</p></div><div id="ticketsList" class="ticket-list"></div></section>
+
+      <section class="page" id="page-usage"><div class="section-intro"><span class="eyebrow">USAGE ANALYTICS</span><h2>مصرف و گزارش‌ها</h2><p>ردیابی مدل، سرویس و تعداد واحدهای مصرف‌شده.</p></div><div class="panel glass"><div class="table-toolbar"><span class="muted">آخرین ۵۰۰ درخواست ثبت‌شده</span><select id="usageDays" class="select"><option value="7">۷ روز اخیر</option><option value="30">۳۰ روز اخیر</option><option value="90">۹۰ روز اخیر</option></select></div><div class="table-wrap"><table><thead><tr><th>کاربر</th><th>Provider</th><th>مدل</th><th>ورودی</th><th>خروجی</th><th>زمان</th></tr></thead><tbody id="usageTable"></tbody></table></div></div></section>
+      <footer class="footer"><span>AI NOVA CONTROL CENTER</span><span>Secure operations · v2.0</span></footer>
+    </main>
+  </div>
+  <div id="modal" class="modal hidden"><div class="modal-card glass"><button id="modalClose" class="modal-close">×</button><div id="modalContent"></div></div></div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="js/admin.js"></script>
+</body></html>
+

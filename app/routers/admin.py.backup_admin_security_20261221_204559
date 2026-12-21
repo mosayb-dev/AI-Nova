@@ -1,0 +1,148 @@
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select, func, desc
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription, ProviderSetting
+from app.routers.auth import current_user
+from app.services.ai_engine import provider_catalog
+
+router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+def admin_user(user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return user
+
+
+class UserStatusInput(BaseModel):
+    status: str = Field(pattern="^(active|suspended)$")
+
+class PlanInput(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    price_toman: int = Field(ge=0, le=2_000_000_000)
+    daily_message_limit: int = Field(ge=0, le=1_000_000)
+    is_active: bool = True
+
+class ProviderInput(BaseModel):
+    enabled: bool
+    model: str = Field(default="", max_length=160)
+
+class TicketInput(BaseModel):
+    status: str = Field(pattern="^(open|in_progress|closed)$")
+    admin_reply: str = Field(default="", max_length=5000)
+
+
+@router.get("/overview")
+def overview(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    total_users = db.scalar(select(func.count(User.id))) or 0
+    active_users = db.scalar(select(func.count(User.id)).where(User.status == "active")) or 0
+    today_users = db.scalar(select(func.count(User.id)).where(User.created_at >= today)) or 0
+    today_requests = db.scalar(select(func.count(UsageRecord.id)).where(UsageRecord.created_at >= today)) or 0
+    total_requests = db.scalar(select(func.count(UsageRecord.id))) or 0
+    open_tickets = db.scalar(select(func.count(Ticket.id)).where(Ticket.status != "closed")) or 0
+    providers = provider_catalog(db)
+    usage = db.execute(select(UsageRecord.provider, func.count(UsageRecord.id)).group_by(UsageRecord.provider)).all()
+    return {"users": total_users, "active_users": active_users, "new_users_today": today_users,
+            "requests_today": today_requests, "requests_total": total_requests,
+            "open_tickets": open_tickets, "providers": providers,
+            "usage_by_provider": [{"provider": p, "count": n} for p, n in usage]}
+
+
+@router.get("/users")
+def users(_: User = Depends(admin_user), db: Session = Depends(get_db), q: str = "", page: int = Query(1, ge=1), limit: int = Query(25, ge=1, le=100)):
+    stmt = select(User).order_by(desc(User.created_at))
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where((User.email.ilike(term)) | (User.full_name.ilike(term)) | (User.username.ilike(term)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.offset((page - 1) * limit).limit(limit)).all()
+    return {"total": total, "page": page, "items": [{"id": u.id, "name": u.full_name, "email": u.email,
+            "username": u.username, "telegram_id": u.telegram_id, "status": u.status, "role": u.role,
+            "created_at": u.created_at.isoformat() if u.created_at else None} for u in rows]}
+
+
+@router.patch("/users/{user_id}/status")
+def set_user_status(user_id: int, data: UserStatusInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    if user.role == "admin":
+        raise HTTPException(400, "Admin accounts cannot be suspended here")
+    user.status = data.status
+    db.commit()
+    return {"ok": True, "user_id": user.id, "status": user.status}
+
+
+@router.get("/plans")
+def plans(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Plan).order_by(Plan.price_toman)).all()
+    return {"items": [{"id": p.id, "code": p.code, "name": p.name, "description": p.description,
+        "price_toman": p.price_toman, "daily_message_limit": p.daily_message_limit, "is_active": p.is_active} for p in rows]}
+
+
+@router.patch("/plans/{plan_id}")
+def update_plan(plan_id: int, data: PlanInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    plan = db.get(Plan, plan_id)
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    for key, value in data.model_dump().items():
+        setattr(plan, key, value)
+    db.commit()
+    return {"ok": True, "id": plan.id}
+
+
+@router.get("/providers")
+def providers(_: User = Depends(admin_user), db: Session = Depends(get_db)):
+    return {"items": provider_catalog(db)}
+
+
+@router.put("/providers/{provider}")
+def update_provider(provider: str, data: ProviderInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    if provider not in {"openai", "gemini", "groq", "cloudflare"}:
+        raise HTTPException(404, "Unknown provider")
+    row = db.scalar(select(ProviderSetting).where(ProviderSetting.provider == provider))
+    if row is None:
+        row = ProviderSetting(provider=provider, enabled=False, model="")
+        db.add(row)
+    row.enabled = data.enabled
+    row.model = data.model.strip()
+    row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "provider": provider, "enabled": row.enabled}
+
+
+@router.get("/usage")
+def usage(_: User = Depends(admin_user), db: Session = Depends(get_db), days: int = Query(7, ge=1, le=90)):
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = db.execute(select(UsageRecord, User).join(User, User.id == UsageRecord.user_id)
+        .where(UsageRecord.created_at >= since).order_by(desc(UsageRecord.created_at)).limit(500)).all()
+    return {"items": [{"id": r.id, "user": u.full_name or u.email or f"User #{u.id}", "provider": r.provider,
+        "model": r.model, "input_units": r.input_units, "output_units": r.output_units,
+        "created_at": r.created_at.isoformat() if r.created_at else None} for r, u in rows]}
+
+
+@router.get("/tickets")
+def tickets(_: User = Depends(admin_user), db: Session = Depends(get_db), status: str = ""):
+    stmt = select(Ticket, User).join(User, User.id == Ticket.user_id).order_by(desc(Ticket.created_at))
+    if status in {"open", "in_progress", "closed"}:
+        stmt = stmt.where(Ticket.status == status)
+    rows = db.execute(stmt.limit(300)).all()
+    return {"items": [{"id": t.id, "user": u.full_name or u.email or f"User #{u.id}", "message": t.message,
+        "status": t.status, "admin_reply": t.admin_reply or "", "created_at": t.created_at.isoformat() if t.created_at else None} for t, u in rows]}
+
+
+@router.patch("/tickets/{ticket_id}")
+def update_ticket(ticket_id: int, data: TicketInput, _: User = Depends(admin_user), db: Session = Depends(get_db)):
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(404, "Ticket not found")
+    ticket.status = data.status
+    ticket.admin_reply = data.admin_reply.strip() or None
+    ticket.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return {"ok": True, "id": ticket.id}

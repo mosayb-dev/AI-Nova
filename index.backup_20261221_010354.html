@@ -1,0 +1,751 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#080f20">
+    <meta name="description" content="AI Nova؛ هوش مصنوعی، فراتر از تصور. دستیار هوشمند، ابزارهای هوش مصنوعی و فروشگاه خدمات دیجیتال.">
+
+    <title>AI Nova | هوش مصنوعی، فراتر از تصور</title>
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="apple-touch-icon" href="/favicon.png">
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest">
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="/css/style.css">
+
+    <!-- Brand Logo Styles -->
+    <style>
+        .brand-logo {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 145px;
+            height: 66px;
+            flex-shrink: 0;
+            overflow: hidden;
+        }
+
+        .brand-logo img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .login-brand,
+        .about-brand,
+        .footer-image-brand {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .login-brand img {
+            display: block;
+            width: min(240px, 80%);
+            max-height: 190px;
+            object-fit: contain;
+        }
+
+        .about-brand img {
+            width: min(300px, 85%);
+            max-height: 260px;
+            object-fit: contain;
+        }
+
+        .footer-image-brand img {
+            width: 150px;
+            max-height: 140px;
+            object-fit: contain;
+        }
+
+        @media (max-width: 600px) {
+            .brand-logo {
+                width: 105px;
+                height: 55px;
+            }
+
+            .login-brand img {
+                width: 200px;
+            }
+
+            .about-brand img {
+                width: 230px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+    <div class="ambient ambient-one"></div>
+    <div class="ambient ambient-two"></div>
+
+    <!-- HEADER -->
+    <header class="header">
+
+        <a href="#home" class="brand-logo" aria-label="AI Nova - صفحه اصلی">
+            <img src="/logo.png"
+                 alt="AI Nova - هوش مصنوعی، فراتر از تصور"
+                 fetchpriority="high">
+        </a>
+
+        <button class="menu-toggle"
+                id="menuToggle"
+                aria-label="باز کردن منو"
+                type="button">☰</button>
+
+        <nav class="navigation" id="navigation">
+            <a href="#home" data-fa="خانه" data-en="Home">خانه</a>
+            <a href="#tools" data-fa="ابزارها" data-en="AI Tools">ابزارها</a>
+            <a href="#market" data-fa="فروشگاه" data-en="Marketplace">فروشگاه</a>
+            <a href="#pricing" data-fa="اشتراک‌ها" data-en="Pricing">اشتراک‌ها</a>
+            <a href="#articles">آموزش</a>
+            <a href="#about">درباره ما</a>
+            <a href="#support" data-fa="پشتیبانی" data-en="Support">پشتیبانی</a>
+        </nav>
+
+        <div class="header-actions">
+            <button class="icon-button search-trigger"
+                    id="searchToggle"
+                    type="button"
+                    aria-label="جست‌وجو">⌕</button>
+
+            <button class="icon-button"
+                    id="languageToggle"
+                    type="button"
+                    aria-label="Change language">EN</button>
+
+            <button class="icon-button"
+                    id="themeToggle"
+                    type="button"
+                    aria-label="Change theme">☀</button>
+
+            <button class="login-button"
+                    id="accountButton"
+                    type="button"
+                    data-fa="ورود / حساب"
+                    data-en="Sign in">ورود / حساب</button>
+        </div>
+    </header>
+
+    <main>
+
+        <!-- HERO -->
+        <section class="hero section" id="home">
+
+            <div class="hero-content">
+
+                <div class="eyebrow">
+                    <span class="pulse"></span>
+                    <span data-fa="نسل جدید دستیارهای هوشمند"
+                          data-en="The next generation of AI assistants">
+                        نسل جدید دستیارهای هوشمند
+                    </span>
+                </div>
+
+                <h1>
+                    <span data-fa="هوش مصنوعی،"
+                          data-en="Artificial Intelligence,">هوش مصنوعی،</span>
+
+                    <span class="gradient-text"
+                          data-fa="فراتر از تصور"
+                          data-en="Beyond Imagination">فراتر از تصور</span>
+                </h1>
+
+                <p class="hero-description"
+                   data-fa="یک فضای یکپارچه برای گفت‌وگو، خلق محتوا، برنامه‌نویسی و استفاده از ابزارهای هوشمند."
+                   data-en="One unified space for conversations, content creation, programming and intelligent tools.">
+                    یک فضای یکپارچه برای گفت‌وگو، خلق محتوا، برنامه‌نویسی و استفاده از ابزارهای هوشمند.
+                </p>
+
+                <div class="hero-actions">
+                    <a class="primary-button"
+                       href="#chat"
+                       data-fa="شروع گفت‌وگو ↗"
+                       data-en="Start Chatting ↗">شروع گفت‌وگو ↗</a>
+
+                    <a class="secondary-button"
+                       href="#tools"
+                       data-fa="مشاهده ابزارها"
+                       data-en="Explore Tools">مشاهده ابزارها</a>
+                </div>
+
+                <div class="hero-note">
+                    <span>✦</span>
+                    <span data-fa="یک حساب کاربری، یک تجربه یکپارچه"
+                          data-en="One account. One unified experience.">
+                        یک حساب کاربری، یک تجربه یکپارچه
+                    </span>
+                </div>
+            </div>
+
+            <div class="hero-visual" aria-label="نمای هسته هوشمند AI Nova">
+                <div class="orbital orbital-one"></div>
+                <div class="orbital orbital-two"></div>
+                <div class="orbital orbital-three"></div>
+
+                <div class="core-card">
+                    <div class="core-symbol">⚛</div>
+                    <div class="core-title">AI NOVA</div>
+                    <div class="core-subtitle"
+                         data-fa="هوش، بدون مرز"
+                         data-en="Intelligence without limits">هوش، بدون مرز</div>
+                    <div class="core-line"></div>
+
+                    <div class="core-status">
+                        <span class="status-dot"></span>
+                        <span data-fa="زیرساخت در حال آماده‌سازی"
+                              data-en="Infrastructure in preparation">
+                            زیرساخت در حال آماده‌سازی
+                        </span>
+                    </div>
+                </div>
+
+                <div class="floating-tag tag-one">✧ AI</div>
+                <div class="floating-tag tag-two">⌘ CODE</div>
+                <div class="floating-tag tag-three">◈ CREATE</div>
+            </div>
+        </section>
+
+        <!-- INTRO / TOOLS -->
+        <section class="section intro-section">
+
+            <div class="section-heading">
+                <span class="section-kicker"
+                      data-fa="یک پلتفرم، امکانات گسترده"
+                      data-en="One platform, endless possibilities">
+                    یک پلتفرم، امکانات گسترده
+                </span>
+
+                <h2 data-fa="همه ابزارهای هوشمند، در یک جا"
+                    data-en="All your AI tools in one place">
+                    همه ابزارهای هوشمند، در یک جا
+                </h2>
+
+                <p data-fa="از ایده تا اجرا؛ ابزارهای موردنیازتان را در یک محیط یکپارچه در اختیار داشته باشید."
+                   data-en="From idea to execution, access the tools you need in one unified workspace.">
+                    از ایده تا اجرا؛ ابزارهای موردنیازتان را در یک محیط یکپارچه در اختیار داشته باشید.
+                </p>
+            </div>
+
+            <div class="feature-grid" id="tools">
+
+                <article class="feature-card">
+                    <div class="feature-icon">✧</div>
+                    <h3>دستیار هوشمند</h3>
+                    <p>گفت‌وگو، پاسخ‌گویی و کمک در انجام کارهای روزمره.</p>
+                    <span class="feature-status">نیازمند اتصال Backend</span>
+                </article>
+
+                <article class="feature-card">
+                    <div class="feature-icon">⌘</div>
+                    <h3>برنامه‌نویسی هوشمند</h3>
+                    <p>کمک در نوشتن، تحلیل و رفع اشکال کد.</p>
+                    <span class="feature-status">نیازمند اتصال Backend</span>
+                </article>
+
+                <article class="feature-card">
+                    <div class="feature-icon">◈</div>
+                    <h3>تولید محتوا</h3>
+                    <p>ایده‌پردازی، نگارش، بازنویسی و ترجمه.</p>
+                    <span class="feature-status">نیازمند اتصال Backend</span>
+                </article>
+
+                <article class="feature-card">
+                    <div class="feature-icon">▧</div>
+                    <h3>تحلیل فایل و تصویر</h3>
+                    <p>بررسی اسناد، تصاویر و استخراج اطلاعات.</p>
+                    <span class="feature-status">نیازمند اتصال Backend</span>
+                </article>
+
+                <article class="feature-card">
+                    <div class="feature-icon">◉</div>
+                    <h3>استودیو خلاقیت</h3>
+                    <p>ابزارهای تولید تصویر، صدا و ویدئو.</p>
+                    <span class="feature-status">نیازمند اتصال Provider</span>
+                </article>
+
+                <article class="feature-card">
+                    <div class="feature-icon">◇</div>
+                    <h3>دستیارهای تخصصی</h3>
+                    <p>دستیارهای متناسب با نیازها و حوزه‌های مختلف.</p>
+                    <span class="feature-status">نیازمند اتصال Backend</span>
+                </article>
+
+            </div>
+        </section>
+
+        <!-- CHAT -->
+        <section class="section chat-section" id="chat">
+
+            <div class="section-heading">
+                <span class="section-kicker">فضای گفت‌وگوی هوشمند</span>
+                <h2>ایده‌ات را به گفت‌وگو تبدیل کن</h2>
+                <p>برای شروع گفت‌وگو وارد حساب کاربری شو و پیام خودت را بفرست.</p>
+            </div>
+
+            <div class="chat-preview">
+
+                <div class="chat-topbar">
+                    <div class="chat-title">
+                        <span class="status-dot"></span>
+                        AI Nova Assistant
+                    </div>
+                    <span class="connection-label">در انتظار اتصال</span>
+                </div>
+
+                <div class="chat-body" id="chatMessages">
+                    <div class="assistant-message">
+                        <span class="message-avatar">⚛</span>
+                        <div>
+                            <b>AI Nova</b>
+                            <p>سلام! من AI Nova هستم. بعد از ورود، آماده گفت‌وگو با تو هستم.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <form class="chat-input-area" id="chatForm">
+                    <input id="chatInput"
+                           type="text"
+                           maxlength="12000"
+                           placeholder="پیامت را اینجا بنویس..."
+                           data-fa-placeholder="پیامت را اینجا بنویس..."
+                           data-en-placeholder="Write your message..."
+                           aria-label="Chat message"
+                           autocomplete="off">
+
+                    <button type="submit"
+                            data-fa="ارسال ↗"
+                            data-en="Send ↗">ارسال ↗</button>
+                </form>
+
+                <div class="chat-disclaimer">
+                    پاسخ‌ها فقط از Providerهای فعال و متصل دریافت می‌شوند؛ پاسخ آزمایشی یا ساختگی نمایش داده نمی‌شود.
+                </div>
+
+            </div>
+        </section>
+
+        <!-- MARKETPLACE -->
+        <section class="section market-section" id="market">
+
+            <div class="section-heading">
+                <span class="section-kicker">بازار محصولات دیجیتال</span>
+                <h2>فروشگاه AI Nova</h2>
+                <p>محصولات رسمی و فروشندگان تأییدشده در یک بازار یکپارچه.</p>
+            </div>
+
+            <div class="empty-state">
+                <div class="empty-icon">◇</div>
+                <h3>فروشگاه در حال آماده‌سازی است</h3>
+                <p>محصولات پس از راه‌اندازی سرویس فروشگاه و تأیید مدیر نمایش داده می‌شوند.</p>
+            </div>
+        </section>
+
+        <!-- JOURNEY -->
+        <section class="section journey-section" id="journey">
+
+            <div class="section-heading">
+                <span class="section-kicker">کاتالوگ هوشمند AI Nova</span>
+                <h2>از یک ایده تا یک خروجی واقعی</h2>
+                <p>ابزار مناسب کارت را انتخاب کن؛ امکاناتی که به سرویس واقعی متصل نشده‌اند، شفاف مشخص می‌شوند.</p>
+            </div>
+
+            <div class="journey-grid">
+
+                <article class="journey-card journey-card-featured">
+                    <span class="journey-badge">دستیار هوشمند</span>
+                    <div class="journey-art art-chat"><span>✳</span><i></i><i></i><i></i></div>
+                    <h3>گفت‌وگو با مدل‌های هوش مصنوعی</h3>
+                    <p>پرسش و پاسخ، نگارش، تحقیق، ایده‌پردازی و کمک در برنامه‌نویسی از یک فضای یکپارچه.</p>
+                    <a href="#chat">رفتن به گفت‌وگو <b>←</b></a>
+                </article>
+
+                <article class="journey-card">
+                    <span class="journey-badge">استودیوی خلاقیت</span>
+                    <div class="journey-art art-image"><span>◈</span><i></i></div>
+                    <h3>تولید تصویر و محتوای بصری</h3>
+                    <p>تبدیل توضیحات متنی به تصویر؛ پس از اتصال و فعال‌سازی سرویس تولید تصویر.</p>
+                    <span class="journey-status">اتصال Provider لازم است</span>
+                </article>
+
+                <article class="journey-card">
+                    <span class="journey-badge">ابزارهای حرفه‌ای</span>
+                    <div class="journey-art art-file"><span>▤</span><i></i><i></i></div>
+                    <h3>تحلیل فایل و اسناد</h3>
+                    <p>بررسی فایل‌ها و استخراج نکته‌ها؛ دسترسی نهایی با توجه به ماژول‌های فعال.</p>
+                    <span class="journey-status">در حال تکمیل</span>
+                </article>
+
+            </div>
+        </section>
+
+        <!-- ARTICLES -->
+        <section class="section articles-section" id="articles">
+
+            <div class="section-heading">
+                <span class="section-kicker">دانش‌نامه AI Nova</span>
+                <h2>یاد بگیر، تجربه کن، خلق کن</h2>
+                <p>راهنماهای کاربردی برای استفاده بهتر از ابزارهای هوش مصنوعی.</p>
+            </div>
+
+            <div class="article-grid">
+
+                <article class="article-card">
+                    <div class="article-cover cover-one"><span>01</span><b>AI BASICS</b></div>
+                    <div class="article-copy">
+                        <span>راهنمای شروع</span>
+                        <h3>چطور از هوش مصنوعی پاسخ دقیق‌تری بگیریم؟</h3>
+                        <p>با نوشتن درخواست روشن، تعیین زمینه و مشخص‌کردن قالب خروجی، نتیجه بهتری بگیر.</p>
+                    </div>
+                </article>
+
+                <article class="article-card">
+                    <div class="article-cover cover-two"><span>02</span><b>CREATIVE AI</b></div>
+                    <div class="article-copy">
+                        <span>تولید محتوا</span>
+                        <h3>اصول نوشتن پرامپت برای خلق تصویر</h3>
+                        <p>سوژه، ترکیب‌بندی، نور، سبک و جزئیات را دقیق توصیف کن تا به نتیجه دلخواه نزدیک شوی.</p>
+                    </div>
+                </article>
+
+                <article class="article-card">
+                    <div class="article-cover cover-three"><span>03</span><b>AI WORKFLOW</b></div>
+                    <div class="article-copy">
+                        <span>بهره‌وری</span>
+                        <h3>ساخت یک گردش‌کار هوشمند برای کارهای روزانه</h3>
+                        <p>کارهای تکراری را به مراحل کوچک تقسیم کن و از ابزار مناسب برای هر مرحله کمک بگیر.</p>
+                    </div>
+                </article>
+
+            </div>
+        </section>
+
+        <!-- HOW IT WORKS -->
+        <section class="section steps-section" id="how-it-works">
+
+            <div class="section-heading">
+                <span class="section-kicker">شروعی ساده و شفاف</span>
+                <h2>سه گام تا تجربه AI Nova</h2>
+                <p>بدون پیچیدگی، از ساخت حساب تا استفاده از ابزارها.</p>
+            </div>
+
+            <div class="steps-grid">
+                <article class="step-card">
+                    <span>01</span>
+                    <h3>حساب بساز</h3>
+                    <p>با نام، ایمیل معتبر و گذرواژه امن ثبت‌نام کن.</p>
+                </article>
+
+                <article class="step-card">
+                    <span>02</span>
+                    <h3>ابزار را انتخاب کن</h3>
+                    <p>از گفت‌وگو یا ابزارهای فعال پلتفرم استفاده کن.</p>
+                </article>
+
+                <article class="step-card">
+                    <span>03</span>
+                    <h3>نتیجه را دریافت کن</h3>
+                    <p>سوابق و میزان مصرفت را از حساب کاربری پیگیری کن.</p>
+                </article>
+            </div>
+        </section>
+
+        <!-- PRICING -->
+        <section class="section pricing-section" id="pricing">
+
+            <div class="section-heading">
+                <span class="section-kicker">طرح‌های استفاده</span>
+                <h2>طرح مناسب خودت را انتخاب کن</h2>
+                <p>قیمت و سهمیه نهایی از پنل مدیریت دریافت خواهد شد.</p>
+            </div>
+
+            <div class="empty-state compact">
+                <div class="empty-icon">✧</div>
+                <h3>طرح‌های اشتراک به‌زودی</h3>
+                <p>اطلاعات اشتراک پس از راه‌اندازی سیستم مدیریت پلن‌ها نمایش داده می‌شود.</p>
+            </div>
+        </section>
+
+        <!-- ABOUT -->
+        <section class="section about-section" id="about">
+
+            <div class="about-brand">
+                <img src="/logo.png"
+                     alt="لوگوی رسمی AI Nova"
+                     loading="lazy">
+            </div>
+
+            <div class="section-heading">
+                <span class="section-kicker">درباره برند ما</span>
+                <h2>AI Nova؛ هوش مصنوعی، فراتر از تصور</h2>
+                <p>
+                    AI Nova با هدف ایجاد یک فضای یکپارچه برای دسترسی به ابزارهای هوش مصنوعی،
+                    گفت‌وگو، یادگیری، خلاقیت و خدمات دیجیتال شکل گرفته است.
+                    تلاش ما ساخت تجربه‌ای ساده، کاربردی و قابل اعتماد برای همه کاربران است.
+                </p>
+            </div>
+
+        </section>
+
+        <!-- SUPPORT -->
+        <section class="section support-section" id="support">
+
+            <div class="support-card">
+                <div>
+                    <span class="section-kicker">همراه شما هستیم</span>
+                    <h2>به کمک نیاز داری؟</h2>
+                    <p>
+                        پشتیبانی هوشمند و ارتباط با اپراتور انسانی در ساختار پلتفرم
+                        پیش‌بینی شده است.
+                    </p>
+                </div>
+
+                <a class="primary-button"
+                   href="mailto:ainova.nexus1@gmail.com">
+                    ainova.nexus1@gmail.com
+                </a>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+
+        <div class="footer-image-brand">
+            <img src="/logo.png"
+                 alt="AI Nova"
+                 loading="lazy">
+        </div>
+
+        <div class="footer-main">
+
+            <div class="footer-about">
+                <p>
+                    هوش مصنوعی، فراتر از تصور.
+                    یک فضای یکپارچه برای یادگیری، خلق و کار هوشمند.
+                </p>
+
+                <div class="footer-social">
+                    <a href="https://t.me/MosaybDev"
+                       target="_blank"
+                       rel="noopener noreferrer">تلگرام</a>
+
+                    <a href="mailto:ainova.nexus1@gmail.com">ایمیل</a>
+                </div>
+            </div>
+
+            <div class="footer-links">
+                <h3>دسترسی سریع</h3>
+                <a href="#tools">ابزارهای هوش مصنوعی</a>
+                <a href="#market">فروشگاه</a>
+                <a href="#pricing">اشتراک‌ها</a>
+                <a href="#articles">مقالات و آموزش</a>
+            </div>
+
+            <div class="footer-links">
+                <h3>راهنما</h3>
+                <a href="#how-it-works">راهنمای شروع</a>
+                <a href="#support">پشتیبانی و تیکت</a>
+                <a href="#support">ارتباط با ما</a>
+                <a href="#about">درباره AI Nova</a>
+            </div>
+
+            <div class="footer-contact">
+                <h3>همراه شما هستیم</h3>
+                <p>برای پیگیری درخواست‌ها یا دریافت راهنمایی با ما در ارتباط باش.</p>
+                <a href="mailto:ainova.nexus1@gmail.com">
+                    ainova.nexus1@gmail.com
+                </a>
+            </div>
+
+        </div>
+
+        <div class="footer-bottom">
+            <span>
+                © <span id="year"></span> AI Nova · تمامی حقوق محفوظ است.
+            </span>
+            <span>ساخته‌شده برای تجربه‌ای هوشمندتر</span>
+        </div>
+
+    </footer>
+
+    <!-- SEARCH OVERLAY -->
+    <div class="search-overlay" id="searchOverlay" aria-hidden="true">
+
+        <div class="search-panel">
+
+            <button id="searchClose"
+                    class="search-close"
+                    type="button"
+                    aria-label="بستن">×</button>
+
+            <span class="section-kicker">جست‌وجو در AI Nova</span>
+            <h2>دنبال چی می‌گردی؟</h2>
+
+            <input id="siteSearch"
+                   type="search"
+                   placeholder="ابزار، محصول یا راهنما..."
+                   autocomplete="off">
+
+            <div id="searchResults" class="search-results"></div>
+
+        </div>
+    </div>
+
+    <!-- AUTH OVERLAY -->
+    <div class="auth-overlay" id="authOverlay" aria-hidden="true">
+
+        <div class="auth-modal"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="authTitle">
+
+            <button class="auth-close"
+                    id="authClose"
+                    type="button"
+                    aria-label="بستن">×</button>
+
+            <!-- Login Logo -->
+            <div class="login-brand">
+                <img src="/logo.png"
+                     alt="AI Nova"
+                     loading="lazy">
+            </div>
+
+            <h2 id="authTitle">ورود به حساب کاربری</h2>
+
+            <div class="auth-tabs">
+                <button type="button"
+                        class="active"
+                        data-auth-tab="login">ورود</button>
+
+                <button type="button"
+                        data-auth-tab="register">ثبت‌نام</button>
+            </div>
+
+            <!-- LOGIN FORM -->
+            <form id="loginForm" class="auth-form">
+
+                <label>
+                    ایمیل
+                    <input type="email"
+                           id="loginEmail"
+                           required
+                           autocomplete="username">
+                </label>
+
+                <label>
+                    گذرواژه
+                    <div class="password-wrap">
+                        <input type="password"
+                               id="loginPassword"
+                               required
+                               autocomplete="current-password">
+
+                        <button type="button"
+                                class="password-toggle"
+                                data-toggle-password="loginPassword"
+                                aria-label="نمایش گذرواژه">◉</button>
+                    </div>
+                </label>
+
+                <button class="primary-button" type="submit">
+                    ورود به AI Nova ↗
+                </button>
+
+            </form>
+
+            <!-- REGISTER FORM -->
+            <form id="registerForm" class="auth-form hidden">
+
+                <label>
+                    نام کامل
+                    <input type="text"
+                           id="registerName"
+                           minlength="2"
+                           maxlength="200"
+                           required>
+                </label>
+
+                <label>
+                    ایمیل
+                    <input type="email"
+                           id="registerEmail"
+                           required
+                           autocomplete="email">
+                </label>
+
+                <label>
+                    گذرواژه
+                    <div class="password-wrap">
+                        <input type="password"
+                               id="registerPassword"
+                               minlength="10"
+                               maxlength="128"
+                               required
+                               autocomplete="new-password">
+
+                        <button type="button"
+                                class="password-toggle"
+                                data-toggle-password="registerPassword"
+                                aria-label="نمایش گذرواژه">◉</button>
+                    </div>
+                </label>
+
+                <div class="password-meter" id="passwordMeter">
+                    <span></span>
+                </div>
+
+                <small class="password-hint">
+                    حداقل ۱۰ نویسه، شامل حرف بزرگ و کوچک، عدد و نماد
+                </small>
+
+                <label>
+                    تکرار گذرواژه
+                    <div class="password-wrap">
+                        <input type="password"
+                               id="registerPasswordConfirm"
+                               required
+                               autocomplete="new-password">
+
+                        <button type="button"
+                                class="password-toggle"
+                                data-toggle-password="registerPasswordConfirm"
+                                aria-label="نمایش گذرواژه">◉</button>
+                    </div>
+                </label>
+
+                <button class="primary-button" type="submit">
+                    ساخت حساب ↗
+                </button>
+
+            </form>
+
+            <p id="authMessage"
+               class="auth-message"
+               role="alert"></p>
+
+        </div>
+    </div>
+
+    <!-- TOAST -->
+    <div class="toast"
+         id="toast"
+         role="status"
+         aria-live="polite"></div>
+
+    <!-- APPLICATION SCRIPT -->
+    <script src="/js/app.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,240 @@
+﻿AI NOVA - CURRENT BOT API SOURCE
+FILE: backend\app\routers\bot.py
+========================================
+
+import secrets
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+
+from app.config import BOT_API_SECRET
+from app.database import get_db
+from app.models import User, Plan, Ticket, UsageRecord, Subscription
+from app.schemas import BotEnsureInput, BotTicketInput, BotChatInput
+from app.services.ai_engine import generate_answer, AIEngineError
+
+router = APIRouter(prefix="/api/bot/v1", tags=["Telegram Bot"])
+
+
+def verify_bot_secret(
+    x_bot_secret: str | None = Header(default=None, alias="X-Bot-Secret")
+):
+    if not BOT_API_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Bot API authentication is not configured"
+        )
+
+    if not x_bot_secret or not secrets.compare_digest(
+        x_bot_secret, BOT_API_SECRET
+    ):
+        raise HTTPException(status_code=403, detail="Invalid bot credentials")
+
+
+@router.post("/users/ensure", dependencies=[Depends(verify_bot_secret)])
+def ensure_user(data: BotEnsureInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        user = User(
+            telegram_id=data.telegram_id,
+            username=data.username,
+            full_name=data.full_name.strip() or "Telegram User"
+        )
+        db.add(user)
+    else:
+        user.username = data.username
+        if data.full_name.strip():
+            user.full_name = data.full_name.strip()
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status
+    }
+
+
+@router.get(
+    "/users/{telegram_id}",
+    dependencies=[Depends(verify_bot_secret)]
+)
+def get_user(telegram_id: int, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == telegram_id)
+    )
+
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    subscription = db.scalar(select(Subscription).where(
+        Subscription.user_id == user.id, Subscription.status == "active"
+    ).order_by(Subscription.started_at.desc()))
+    plan = db.get(Plan, subscription.plan_id) if subscription else None
+    if plan is None:
+        plan = db.scalar(select(Plan).where(Plan.code == "free", Plan.is_active.is_(True)))
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=0, minute=0, second=0, microsecond=0)
+    used = db.scalar(select(func.count(UsageRecord.id)).where(
+        UsageRecord.user_id == user.id, UsageRecord.created_at >= today,
+        UsageRecord.modality == "text"
+    )) or 0
+    limit = int(plan.daily_message_limit or 50) if plan else 50
+    return {
+        "id": user.id,
+        "telegram_id": user.telegram_id,
+        "full_name": user.full_name,
+        "status": user.status,
+        "subscription_name": plan.name if plan else "رایگان",
+        "credits": max(0, limit - used),
+        "daily_limit": limit,
+        "used_today": used
+    }
+
+
+@router.get("/plans", dependencies=[Depends(verify_bot_secret)])
+def get_plans(db: Session = Depends(get_db)):
+    plans = db.scalars(
+        select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.price_toman)
+    ).all()
+
+    return {
+        "plans": [
+            {
+                "id": plan.id,
+                "code": plan.code,
+                "name": plan.name,
+                "description": plan.description,
+                "price_toman": plan.price_toman,
+                "daily_message_limit": plan.daily_message_limit
+            }
+            for plan in plans
+        ]
+    }
+
+
+@router.post("/tickets", status_code=201, dependencies=[Depends(verify_bot_secret)])
+def create_ticket(data: BotTicketInput, db: Session = Depends(get_db)):
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    ticket = Ticket(
+        user_id=user.id,
+        message=data.message.strip()
+    )
+    db.add(ticket)
+    db.commit()
+    db.refresh(ticket)
+
+    return {
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "message": "Ticket created successfully"
+    }
+
+
+@router.post("/chat", dependencies=[Depends(verify_bot_secret)])
+async def chat(data: BotChatInput, db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+
+    user = db.scalar(
+        select(User).where(User.telegram_id == data.telegram_id)
+    )
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="User is not active")
+
+    # Use UTC without tzinfo for compatibility with SQLite DateTime columns.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    subscription = db.scalar(
+        select(Subscription)
+        .where(
+            Subscription.user_id == user.id,
+            Subscription.status == "active"
+        )
+        .order_by(Subscription.started_at.desc())
+    )
+
+    plan = None
+    if subscription is not None:
+        plan = db.get(Plan, subscription.plan_id)
+
+    if plan is None:
+        plan = db.scalar(
+            select(Plan).where(
+                Plan.code == "free",
+                Plan.is_active.is_(True)
+            )
+        )
+
+    daily_limit = int(plan.daily_message_limit or 50) if plan else 50
+
+    used_today = db.scalar(
+        select(func.count(UsageRecord.id)).where(
+            UsageRecord.user_id == user.id,
+            UsageRecord.created_at >= day_start,
+            UsageRecord.modality == "text"
+        )
+    ) or 0
+
+    if used_today >= daily_limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Daily message limit reached"
+        )
+
+    try:
+        result = await generate_answer(data.message, db=db)
+    except AIEngineError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+
+    record = UsageRecord(
+        user_id=user.id,
+        provider=result.provider,
+        model=result.model,
+        modality="text",
+        input_units=result.input_units,
+        output_units=result.output_units,
+    )
+
+    db.add(record)
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save AI usage"
+        ) from exc
+
+    return {
+        "answer": result.answer,
+        "provider": result.provider,
+        "model": result.model,
+        "usage": {
+            "input_units": result.input_units,
+            "output_units": result.output_units,
+            "daily_used": used_today + 1,
+            "daily_limit": daily_limit,
+        },
+    }
+
